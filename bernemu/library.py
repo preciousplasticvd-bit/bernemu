@@ -28,12 +28,17 @@ class Library:
         self.db.executescript(SCHEMA)
 
     def add(self, games) -> int:
-        """Ajoute des jeux et retourne le nombre de nouveaux."""
-        before = self.db.total_changes
+        """Ajoute des jeux et retourne le nombre de nouveaux.
+
+        Un jeu déjà connu reçoit son titre à jour et garde favori et historique.
+        """
+        count = lambda: self.db.execute("SELECT COUNT(*) FROM games").fetchone()[0]
+        before = count()
         with self.db:
             self.db.executemany(
-                "INSERT OR IGNORE INTO games(path, title, system) VALUES (?,?,?)", games)
-        return self.db.total_changes - before
+                "INSERT INTO games(path, title, system) VALUES (?,?,?) ON CONFLICT(path) "
+                "DO UPDATE SET title = excluded.title, system = excluded.system", games)
+        return count() - before
 
     def games(self, system: str = "", search: str = "") -> list[dict]:
         rows = self.db.execute(
@@ -58,6 +63,11 @@ class Library:
     def played(self, game_id: int) -> None:
         with self.db:
             self.db.execute("UPDATE games SET last_played=? WHERE id=?", (time.time(), game_id))
+
+    def forget(self, paths) -> None:
+        """Retire des fichiers qu'une version précédente avait pris pour des jeux."""
+        with self.db:
+            self.db.executemany("DELETE FROM games WHERE path=?", ((p,) for p in paths))
 
     def remove(self, game_id: int) -> None:
         """Retire le jeu de la liste. Le fichier reste sur le disque."""

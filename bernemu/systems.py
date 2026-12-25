@@ -14,7 +14,7 @@ class Engine:
     kind: str                     # "core" ou "program"
     target: str                   # nom du .so (sans _libretro.so) ou exécutable
     package: str = ""             # paquet Debian ; vide = non fourni par Debian
-    args: tuple[str, ...] = ()    # pour un programme : {rom}, {dir}, {stem}
+    args: tuple[str, ...] = ()    # pour un programme : {rom}, {dir}, {parent}, {stem}
 
 
 @dataclass(frozen=True)
@@ -37,21 +37,23 @@ class System:
 
 DISC = ("cue", "chd", "iso", "m3u", "pbp", "ccd")
 _MAME = Engine("program", "mame", "mame",
-               ("-rompath", "{dir}", "-skip_gameinfo", "{stem}"))
+               ("-rompath", "{dir};{parent}", "-skip_gameinfo", "{stem}"))
 
 SYSTEMS: tuple[System, ...] = (
     System("nes", "Nintendo NES", (Engine("core", "nestopia", "libretro-nestopia"),
                                    Engine("core", "fceumm")),
-           ("nes", "unf", "unif"), (), ("nes", "famicom", "nintendo")),
+           ("nes", "unf", "unif"), (), ("nes", "famicom", "nintendo", "nintendoentertainmentsystem")),
     System("snes", "Super Nintendo", (Engine("core", "snes9x", "libretro-snes9x"),
                                       Engine("core", "bsnes_mercury_balanced",
                                              "libretro-bsnes-mercury-balanced")),
-           ("sfc", "smc", "fig", "swc"), ("bin",), ("snes", "superfamicom", "supernintendo", "sfc")),
+           ("sfc", "smc", "fig", "swc"), ("bin",), ("snes", "superfamicom", "supernintendo", "sfc",
+            "supernintendoentertainmentsystem", "supernes")),
     System("genesis", "Sega Genesis / Mega Drive",
            (Engine("core", "genesis_plus_gx", "libretro-genesisplusgx"),
             Engine("core", "picodrive")),
            ("gen", "smd", "68k"), ("bin", "md"),
-           ("genesis", "megadrive", "segagenesis", "segamegadrive", "md")),
+           ("genesis", "megadrive", "segagenesis", "segamegadrive", "md",
+            "megadrivegenesis", "genesismegadrive")),
     System("gb", "Game Boy", (Engine("core", "gambatte", "libretro-gambatte"),
                               Engine("core", "mgba", "libretro-mgba")),
            ("gb",), (), ("gb", "gameboy")),
@@ -65,7 +67,8 @@ SYSTEMS: tuple[System, ...] = (
             Engine("core", "mednafen_pce"),
             Engine("program", "mednafen", "mednafen", ("{rom}",))),
            ("pce", "sgx"), DISC,
-           ("pce", "pcengine", "turbografx", "turbografx16", "tg16", "tgfx16")),
+           ("pce", "pcengine", "turbografx", "turbografx16", "tg16", "tgfx16",
+            "pcengineturbografx16", "turbografx16pcengine")),
     System("n64", "Nintendo 64",
            (Engine("core", "mupen64plus_next"), Engine("core", "parallel_n64"),
             Engine("program", "mupen64plus", "mupen64plus-ui-console",
@@ -97,6 +100,8 @@ SYSTEMS: tuple[System, ...] = (
 BY_ID = {s.id: s for s in SYSTEMS}
 BY_EXT = {e: s.id for s in SYSTEMS for e in s.exts}
 BY_FOLDER = {f: s.id for s in SYSTEMS for f in s.folders}
+# Marques placées devant le nom de la console : « SNK - NEO GEO ».
+MAKERS = ("snk", "sega", "nintendo", "sony", "nec", "bandai")
 # Romsets d'arcade : le .zip EST le jeu, on ne regarde pas dedans.
 ROMSET_SYSTEMS = {"arcade", "neogeo"}
 ALL_EXTS = {e for s in SYSTEMS for e in s.exts + s.folder_exts} | {"zip"}

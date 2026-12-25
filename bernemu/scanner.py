@@ -7,7 +7,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .systems import ALL_EXTS, BY_EXT, BY_FOLDER, BY_ID, ROMSET_SYSTEMS
+from .systems import ALL_EXTS, BY_EXT, BY_FOLDER, BY_ID, MAKERS, ROMSET_SYSTEMS
 
 # Fichiers de support qui ne sont pas des jeux.
 SUPPORT = {"neogeo.zip", "qsound.zip", "pgm.zip"}
@@ -29,10 +29,22 @@ def clean_title(path: Path) -> str:
     return title or path.stem
 
 
+def name_system(name: str) -> str | None:
+    """Console désignée par un nom de dossier, avec ou sans marque ni parenthèses."""
+    name = re.sub(r"[(\[][^)\]]*[)\]]", "", name)
+    full = _norm(name)
+    candidates = [full]
+    candidates += [full[len(m):] for m in MAKERS if full.startswith(m)]
+    # « Sega - Mega Drive - Genesis » : chaque partie, sauf une marque seule.
+    candidates += [p for p in map(_norm, reversed(re.split(r"\s+-\s+|_-_", name)))
+                   if p not in MAKERS]
+    return next((BY_FOLDER[c] for c in candidates if c in BY_FOLDER), None)
+
+
 def folder_system(path: Path, root: Path) -> str | None:
     """Console nommée par le dossier le plus proche du fichier."""
     for parent in path.parents:
-        found = BY_FOLDER.get(_norm(parent.name))
+        found = name_system(parent.name)
         if found:
             return found
         if parent == root:
@@ -97,6 +109,15 @@ def _zip_system(path: Path) -> str | None:
     return None
 
 
+def _holds_archives(path: Path) -> bool:
+    """Vrai pour une collection : un .zip qui contient d'autres archives."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            return any(n.lower().endswith((".zip", ".7z", ".rar")) for n in z.namelist())
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
 def identify(path: Path, root: Path) -> str | None:
     ext = path.suffix.lower().lstrip(".")
     by_folder = folder_system(path, root)
@@ -104,7 +125,7 @@ def identify(path: Path, root: Path) -> str | None:
         return BY_EXT[ext]
     if ext == "zip":
         if by_folder in ROMSET_SYSTEMS:
-            return by_folder
+            return None if _holds_archives(path) else by_folder
         # Un cœur RetroArch ouvre lui-même les .zip de cartouches.
         return _zip_system(path)
     if ext in ("md", "bin") and _is_genesis(_read(path, 0, 0x110)):

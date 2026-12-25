@@ -4,7 +4,7 @@ import pytest
 
 from bernemu import engines, gamepads
 from bernemu.library import Library
-from bernemu.scanner import clean_title, scan
+from bernemu.scanner import clean_title, name_system, scan
 from bernemu.systems import BY_ID, SYSTEMS
 
 
@@ -46,6 +46,27 @@ def test_scan(tmp_path):
     assert unknown == ["mystere.iso"]
 
 
+@pytest.mark.parametrize("name, system", [
+    ("SNK - NEO GEO", "neogeo"), ("Neo Geo", "neogeo"), ("Sony PlayStation", "psx"),
+    ("Sony - PlayStation Portable", "psp"), ("Nintendo - Game Boy", "gb"),
+    ("Nintendo - Nintendo Entertainment System", "nes"), ("Nintendo", "nes"),
+    ("Nintendo - Super Nintendo Entertainment System", "snes"),
+    ("Sega - Mega Drive - Genesis", "genesis"), ("NEC - PC Engine - TurboGrafx 16", "pce"),
+    ("Sega - Dreamcast (USA)", "dreamcast"), ("Nintendo - Nintendo 64", "n64"),
+    ("Mes jeux", None), ("Sega", None), ("SNK", None), ("ROMs", None)])
+def test_folder_names(name, system):
+    assert name_system(name) == system
+
+
+def test_archive_of_archives(tmp_path):
+    for name, inner in (("tout.zip", "kof95.zip"), ("kof95.zip", "084-p1.p1")):
+        put(tmp_path, "SNK - NEO GEO/" + name)
+        with zipfile.ZipFile(tmp_path / "SNK - NEO GEO" / name, "w") as z:
+            z.writestr(inner, "x")
+    # Le dossier importé directement est reconnu aussi.
+    assert found(tmp_path / "SNK - NEO GEO") == ({"kof95.zip": "neogeo"}, ["tout.zip"])
+
+
 def test_m3u_hides_discs(tmp_path):
     put(tmp_path, "psx/ff.m3u", b"ff1.chd\nff2.chd\n")
     put(tmp_path, "psx/ff1.chd"); put(tmp_path, "psx/ff2.chd")
@@ -61,8 +82,13 @@ def test_library(tmp_path):
     rom = put(tmp_path, "a.nes")
     assert lib.add([(str(rom), "Élan", "nes"), ("/absent.sfc", "Autre", "snes")]) == 2
     assert lib.add([(str(rom), "Élan", "nes")]) == 0
+    assert lib.add([("/absent.sfc", "Vrai titre", "snes")]) == 0
+    assert [g["title"] for g in lib.games("snes")] == ["Vrai titre"]
     assert [g["title"] for g in lib.games(search="élan")] == ["Élan"]
     assert [g["missing"] for g in lib.games("snes")] == [True]
+    lib.forget(["/absent.sfc"])
+    assert lib.counts() == {"nes": 1}
+    lib.add([("/absent.sfc", "Autre", "snes")])
     lib.toggle_favorite(1)
     assert lib.games()[0]["title"] == "Élan"
     lib.remove(1)
@@ -107,7 +133,7 @@ def test_bios_and_program(pc):
     assert engines.launch_command(psx, str(rom))
     bins.add("mame")
     assert engines.launch_command(BY_ID["arcade"], str(put(root, "roms/pacman.zip"))) == [
-        "/usr/games/mame", "-rompath", str(root / "roms"), "-skip_gameinfo", "pacman"]
+        "/usr/games/mame", "-rompath", f"{root / 'roms'};{root}", "-skip_gameinfo", "pacman"]
 
 
 def test_packages():

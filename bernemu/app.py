@@ -28,7 +28,9 @@ class ScanThread(QThread):
         self.folder = folder
 
     def run(self):
-        self.done.emit(scan(self.folder))
+        result = scan(self.folder)
+        result.games = engines.arcade_titles(result.games)
+        self.done.emit(result)
 
 
 class Backend(QObject):
@@ -141,13 +143,15 @@ class Backend(QObject):
         self._scan.start()
 
     def _scanned(self, result):
+        self.library.forget(result.unknown)
         added = self.library.add(result.games)
         self._set_busy("")
         self.changed.emit()
         text = f"{added} nouveau(x) jeu(x), {len(result.games) - added} déjà présent(s)."
         if result.unknown:
             text += (f"\n\n{len(result.unknown)} fichier(s) non reconnu(s). Range-les dans un dossier "
-                     "au nom de la console, par exemple « psx » ou « mame », puis réimporte.\n")
+                     "au nom de la console, par exemple « psx » ou « mame », puis réimporte. "
+                     "Une archive qui contient d'autres archives doit d'abord être extraite.\n")
             text += "\n".join("• " + Path(p).name for p in result.unknown[:5])
         self.message.emit("Import terminé", text)
 

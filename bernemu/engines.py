@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sysconfig
 from pathlib import Path
 
 from . import gamepads
-from .systems import SYSTEMS, Engine, System
+from .systems import ROMSET_SYSTEMS, SYSTEMS, Engine, System
 
 HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "bernemu"
@@ -131,7 +132,8 @@ def launch_command(system: System, rom: str) -> list[str]:
     if engine.kind == "core":
         return [program_path("retroarch"), "--config", str(write_retroarch_config()),
                 "-L", str(core_path(engine)), str(path)]
-    values = {"rom": str(path), "dir": str(path.parent), "stem": path.stem}
+    values = {"rom": str(path), "dir": str(path.parent),
+              "parent": str(path.parent.parent), "stem": path.stem}
     pads = []
     if engine.target == "mednafen":
         home = Path(os.environ.get("MEDNAFEN_HOME") or HOME / ".mednafen")
@@ -139,3 +141,18 @@ def launch_command(system: System, rom: str) -> list[str]:
     elif engine.target == "mupen64plus":
         pads = gamepads.mupen_args(gamepads.connected())
     return [program_path(engine.target), *pads, *(a.format(**values) for a in engine.args)]
+
+
+def arcade_titles(games: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """Remplace « kof95 » par le vrai titre, demandé à MAME s'il est installé."""
+    mame = program_path("mame")
+    if not mame or not any(system in ROMSET_SYSTEMS for _, _, system in games):
+        return games
+    try:
+        out = subprocess.run([mame, "-listfull"], capture_output=True, text=True,
+                             errors="replace", timeout=60).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return games
+    titles = dict(re.findall(r'^(\S+)\s+"(.*)"\s*$', out, re.M))
+    return [(path, titles.get(Path(path).stem.lower(), title)
+             if system in ROMSET_SYSTEMS else title, system) for path, title, system in games]
