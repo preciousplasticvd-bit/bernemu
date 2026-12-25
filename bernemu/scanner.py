@@ -1,0 +1,150 @@
+"""Reconnaît les jeux d'un dossier. Ne modifie et ne déplace jamais rien."""
+from __future__ import annotations
+
+import os
+import re
+import zipfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .systems import ALL_EXTS, BY_EXT, BY_FOLDER, BY_ID, ROMSET_SYSTEMS
+
+# Fichiers de support qui ne sont pas des jeux.
+SUPPORT = {"neogeo.zip", "qsound.zip", "pgm.zip"}
+
+
+@dataclass
+class ScanResult:
+    games: list[tuple[str, str, str]] = field(default_factory=list)  # chemin, titre, console
+    unknown: list[str] = field(default_factory=list)
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def clean_title(path: Path) -> str:
+    """« Jeu, The (USA) [!].nes » devient « Jeu, The »."""
+    title = re.sub(r"\s*[(\[][^)\]]*[)\]]", "", path.stem).replace("_", " ").strip()
+    return title or path.stem
+
+
+def folder_system(path: Path, root: Path) -> str | None:
+    """Console nommée par le dossier le plus proche du fichier."""
+    for parent in path.parents:
+        found = BY_FOLDER.get(_norm(parent.name))
+        if found:
+            return found
+        if parent == root:
+            break
+    return None
+
+
+def _read(path: Path, offset: int, size: int) -> bytes:
+    try:
+        with open(path, "rb") as f:
+            f.seek(offset)
+            return f.read(size)
+    except OSError:
+        return b""
+
+
+def _is_genesis(head: bytes) -> bool:
+    return head[0x100:0x110].lstrip().startswith(b"SEGA")
+
+
+def _disc_system(path: Path) -> str | None:
+    """Lit l'identifiant du secteur 16 d'une image disque."""
+    target = path
+    if path.suffix.lower() == ".cue":
+        names = cue_files(path)
+        if not names:
+            return None
+        target = names[0]
+    for offset in (16 * 2048 + 8, 16 * 2352 + 16 + 8, 16 * 2352 + 24 + 8):
+        ident = _read(target, offset, 16)
+        if ident.startswith(b"PLAYSTATION"):
+            return "psx"
+        if ident.startswith(b"PSP GAME"):
+            return "psp"
+    return None
+
+
+def cue_files(path: Path) -> list[Path]:
+    text = _read(path, 0, 200_000).decode("utf-8", "replace")
+    return [path.parent / n for n in re.findall(r'FILE\s+"([^"]+)"', text, re.I)]
+
+
+def m3u_files(path: Path) -> list[Path]:
+    text = _read(path, 0, 200_000).decode("utf-8", "replace")
+    return [path.parent / l.strip() for l in text.splitlines()
+            if l.strip() and not l.startswith("#")]
+
+
+def _zip_system(path: Path) -> str | None:
+    try:
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                ext = Path(info.filename).suffix.lower().lstrip(".")
+                if ext in BY_EXT:
+                    return BY_EXT[ext]
+                if ext in ("md", "bin"):
+                    with z.open(info) as f:
+                        if _is_genesis(f.read(0x110)):
+                            return "genesis"
+    except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError):
+        pass
+    return None
+
+
+def identify(path: Path, root: Path) -> str | None:
+    ext = path.suffix.lower().lstrip(".")
+    by_folder = folder_system(path, root)
+    if ext in BY_EXT:
+        return BY_EXT[ext]
+    if ext == "zip":
+        if by_folder in ROMSET_SYSTEMS:
+            return by_folder
+        # Un cœur RetroArch ouvre lui-même les .zip de cartouches.
+        return _zip_system(path)
+    if ext in ("md", "bin") and _is_genesis(_read(path, 0, 0x110)):
+        return "genesis"
+    if ext in ("iso", "cue", "bin"):
+        disc = _disc_system(path)
+        if disc and ext != "bin":
+            return disc
+    if ext == "md":        # sans en-tête Sega : sans doute un texte Markdown
+        return None
+    if by_folder and ext in BY_ID[by_folder].folder_exts:
+        return by_folder
+    return None
+
+
+def scan(root: str | os.PathLike) -> ScanResult:
+    root = Path(root).resolve()
+    files: list[Path] = []
+    for base, dirs, names in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for name in sorted(names):
+            ext = Path(name).suffix.lower().lstrip(".")
+            if not name.startswith(".") and ext in ALL_EXTS:
+                files.append(Path(base) / name)
+
+    # Les pistes d'un .cue et les disques d'un .m3u appartiennent au jeu parent.
+    parts: set[Path] = set()
+    for f in files:
+        if f.suffix.lower() == ".cue":
+            parts.update(cue_files(f))
+        elif f.suffix.lower() == ".m3u":
+            parts.update(m3u_files(f))
+
+    result = ScanResult()
+    for f in files:
+        if f in parts or f.name.lower() in SUPPORT:
+            continue
+        system = identify(f, root)
+        if system:
+            result.games.append((str(f), clean_title(f), system))
+        elif f.suffix.lower() != ".md":
+            result.unknown.append(str(f))
+    return result

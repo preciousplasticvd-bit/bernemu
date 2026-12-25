@@ -1,0 +1,251 @@
+"""Interface BernEMU : relie la logique (Python) à l'affichage (QML)."""
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+
+from PySide6.QtCore import (Property, QObject, QProcess, QThread, QTimer, QUrl, Signal, Slot)
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
+from PySide6.QtQml import QQmlApplicationEngine
+
+from . import __version__, engines
+from .library import Library
+from .scanner import scan
+from .systems import BY_ID, SYSTEMS
+
+HERE = Path(__file__).resolve().parent
+DEMO = HERE / "data" / "bernemu-demo.nes"
+
+
+class ScanThread(QThread):
+    done = Signal(object)
+
+    def __init__(self, folder: str, parent=None):
+        super().__init__(parent)
+        self.folder = folder
+
+    def run(self):
+        self.done.emit(scan(self.folder))
+
+
+class Backend(QObject):
+    changed = Signal()
+    busyChanged = Signal()
+    padsChanged = Signal()
+    message = Signal(str, str)          # titre, texte
+
+    def __init__(self, library: Library, parent=None):
+        super().__init__(parent)
+        self.library = library
+        self._busy = ""
+        self._system = ""
+        self._search = ""
+        self._pads: list[str] = []
+        self._available = engines.available_packages()
+        self._game: QProcess | None = None
+        self._install: QProcess | None = None
+        self._scan: ScanThread | None = None
+        self._log = ""
+        if DEMO.exists():
+            library.add([(str(DEMO), "Démo BernEMU", "nes")])
+        self._timer = QTimer(self, interval=2000)
+        self._timer.timeout.connect(self._poll_pads)
+        self._timer.start()
+        self._poll_pads()
+
+    # --- données affichées -------------------------------------------------
+    @Property("QVariantList", notify=changed)
+    def systems(self):
+        counts, out = self.library.counts(), []
+        for s in SYSTEMS:
+            engine = engines.ready_engine(s)
+            if engine and engines.missing_bios(s, engine):
+                state = "bios"
+            elif engine:
+                state = "ready"
+            elif engines.packages_for(s, self._available):
+                state = "install"
+            else:
+                state = "none"
+            note = s.bios.note if state == "bios" else s.note
+            out.append({"id": s.id, "name": s.name, "state": state, "note": note,
+                        "count": counts.get(s.id, 0)})
+        return out
+
+    @Property("QVariantList", notify=changed)
+    def games(self):
+        return [dict(g, systemName=BY_ID[g["system"]].name)
+                for g in self.library.games(self._system, self._search) if g["system"] in BY_ID]
+
+    @Property(str, notify=changed)
+    def system(self):
+        return self._system
+
+    @Property(str, notify=busyChanged)
+    def busy(self):
+        return self._busy
+
+    @Property("QStringList", notify=padsChanged)
+    def pads(self):
+        return self._pads
+
+    @Property(str, constant=True)
+    def version(self):
+        return __version__
+
+    @Property(str, constant=True)
+    def biosDir(self):
+        return str(engines.BIOS_DIR)
+
+    # --- actions ------------------------------------------------------------
+    def _set_busy(self, text: str):
+        self._busy = text
+        self.busyChanged.emit()
+
+    def _poll_pads(self):
+        pads = engines.controllers()
+        if pads != self._pads:
+            self._pads = pads
+            self.padsChanged.emit()
+
+    @Slot(str)
+    def showSystem(self, system_id: str):
+        self._system = system_id
+        self.changed.emit()
+
+    @Slot(str)
+    def search(self, text: str):
+        self._search = text
+        self.changed.emit()
+
+    @Slot(int)
+    def toggleFavorite(self, game_id: int):
+        self.library.toggle_favorite(game_id)
+        self.changed.emit()
+
+    @Slot(int)
+    def removeGame(self, game_id: int):
+        self.library.remove(game_id)
+        self.changed.emit()
+
+    @Slot(QUrl)
+    def importFolder(self, url: QUrl):
+        if self._busy:
+            return
+        self._set_busy("Recherche des jeux…")
+        self._scan = ScanThread(url.toLocalFile(), self)
+        self._scan.done.connect(self._scanned)
+        self._scan.start()
+
+    def _scanned(self, result):
+        added = self.library.add(result.games)
+        self._set_busy("")
+        self.changed.emit()
+        text = f"{added} nouveau(x) jeu(x), {len(result.games) - added} déjà présent(s)."
+        if result.unknown:
+            text += (f"\n\n{len(result.unknown)} fichier(s) non reconnu(s). Range-les dans un dossier "
+                     "au nom de la console, par exemple « psx » ou « mame », puis réimporte.\n")
+            text += "\n".join("• " + Path(p).name for p in result.unknown[:5])
+        self.message.emit("Import terminé", text)
+
+    @Slot(str)
+    def install(self, system_id: str):
+        if self._busy:
+            return
+        system = BY_ID[system_id]
+        try:
+            command = engines.install_command(system, self._available)
+        except engines.LaunchError as e:
+            self.message.emit("Installation impossible", str(e))
+            return
+        self._set_busy(f"Installation pour {system.name}…")
+        p = self._install = QProcess(self)
+        p.setProcessChannelMode(QProcess.MergedChannels)
+        p.finished.connect(lambda code, _s: self._installed(system, code))
+        p.errorOccurred.connect(lambda err: err == QProcess.FailedToStart
+                                and self._installed(system, -1))
+        p.start(command[0], command[1:])
+
+    def _installed(self, system, code):
+        output = bytes(self._install.readAll()).decode("utf-8", "replace").strip()
+        self._set_busy("")
+        self.changed.emit()
+        if engines.ready_engine(system):
+            self.message.emit("C'est prêt", f"Tu peux maintenant jouer sur {system.name}.")
+        elif code in (126, 127):
+            self.message.emit("Installation annulée", "Le mot de passe n'a pas été confirmé.")
+        else:
+            self.message.emit("L'installation a échoué",
+                              "Ouvre MX Updater pour mettre à jour la liste des paquets, "
+                              "puis réessaie.\n\n" + output[-600:])
+
+    @Slot(int)
+    def play(self, game_id: int):
+        if self._game:
+            return
+        game = self.library.get(game_id)
+        if not game:
+            return
+        try:
+            command = engines.launch_command(BY_ID[game["system"]], game["path"])
+        except engines.LaunchError as e:
+            self.message.emit(game["title"], str(e))
+            return
+        p = self._game = QProcess(self)
+        p.setProcessChannelMode(QProcess.MergedChannels)
+        self._log = ""
+        p.readyRead.connect(self._read_log)
+        p.finished.connect(lambda code, status: self._game_over(code, status))
+        p.errorOccurred.connect(lambda err: err == QProcess.FailedToStart
+                                and self._game_over(-1, QProcess.CrashExit))
+        self.library.played(game_id)
+        self._set_busy(f"{game['title']} est en cours…")
+        p.start(command[0], command[1:])
+
+    def _read_log(self):
+        text = bytes(self._game.readAll()).decode("utf-8", "replace")
+        self._log = (self._log + text)[-4000:]
+
+    def _game_over(self, code, status):
+        if not self._game:
+            return
+        self._game.deleteLater()
+        self._game = None
+        self._set_busy("")
+        self.changed.emit()
+        if code != 0 or status == QProcess.CrashExit:
+            self.message.emit("Le jeu s'est arrêté avec une erreur",
+                              self._log[-600:] or "L'émulateur n'a pas pu démarrer.")
+
+    @Slot()
+    def openBiosFolder(self):
+        engines.BIOS_DIR.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(engines.BIOS_DIR)))
+
+    @Slot()
+    def refresh(self):
+        self._available = engines.available_packages()
+        self.changed.emit()
+
+
+def main() -> int:
+    app = QGuiApplication(sys.argv)
+    app.setApplicationName("BernEMU")
+    app.setDesktopFileName("bernemu")
+    app.setWindowIcon(QIcon(str(HERE / "data" / "bernemu.png")))
+    backend = Backend(Library(engines.DATA / "library.db"))
+    engine = QQmlApplicationEngine()
+    engine.rootContext().setContextProperty("backend", backend)
+    engine.load(QUrl.fromLocalFile(str(HERE / "qml" / "Main.qml")))
+    if not engine.rootObjects():
+        return 1
+    code = app.exec()
+    del engine
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
