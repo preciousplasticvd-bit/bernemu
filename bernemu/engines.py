@@ -7,6 +7,7 @@ import subprocess
 import sysconfig
 from pathlib import Path
 
+from . import gamepads
 from .systems import SYSTEMS, Engine, System
 
 HOME = Path.home()
@@ -131,23 +132,10 @@ def launch_command(system: System, rom: str) -> list[str]:
         return [program_path("retroarch"), "--config", str(write_retroarch_config()),
                 "-L", str(core_path(engine)), str(path)]
     values = {"rom": str(path), "dir": str(path.parent), "stem": path.stem}
-    return [program_path(engine.target), *(a.format(**values) for a in engine.args)]
-
-
-def controllers(source: str = "/proc/bus/input/devices") -> list[str]:
-    """Noms des manettes branchées, d'après le noyau Linux."""
-    try:
-        blocks = Path(source).read_text(errors="replace").split("\n\n")
-    except OSError:
-        return []
-    names = []
-    for block in blocks:
-        name, is_pad = "", False
-        for line in block.splitlines():
-            if line.startswith("N: Name="):
-                name = line[8:].strip().strip('"')
-            elif line.startswith("H: Handlers="):
-                is_pad = any(h.startswith("js") for h in line[12:].split())
-        if is_pad and name:
-            names.append(name)
-    return names
+    pads = []
+    if engine.target == "mednafen":
+        home = Path(os.environ.get("MEDNAFEN_HOME") or HOME / ".mednafen")
+        pads = gamepads.mednafen_args(gamepads.connected(), home / "mednafen.cfg")
+    elif engine.target == "mupen64plus":
+        pads = gamepads.mupen_args(gamepads.connected())
+    return [program_path(engine.target), *pads, *(a.format(**values) for a in engine.args)]

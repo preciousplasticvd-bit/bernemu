@@ -2,7 +2,7 @@ import zipfile
 
 import pytest
 
-from bernemu import engines
+from bernemu import engines, gamepads
 from bernemu.library import Library
 from bernemu.scanner import clean_title, scan
 from bernemu.systems import BY_ID, SYSTEMS
@@ -117,10 +117,50 @@ def test_packages():
     assert engines.packages_for(BY_ID["dreamcast"], {"retroarch"}) == []
 
 
-def test_controllers(tmp_path):
-    p = put(tmp_path, "devices", b'N: Name="Clavier"\nH: Handlers=kbd event0\n\n'
-            b'N: Name="Xbox Pad"\nH: Handlers=event5 js0 \n')
-    assert engines.controllers(p) == ["Xbox Pad"]
+DEVICES = b"""I: Bus=0003 Vendor=046d Product=c31c Version=0110
+N: Name="Clavier"
+H: Handlers=sysrq kbd event0
+B: KEY=1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe
+
+I: Bus=0003 Vendor=081f Product=e401 Version=0110
+N: Name="USB gamepad           "
+H: Handlers=event20 js0 
+B: KEY=3ff00000000 0 0 0 0
+B: ABS=3
+
+I: Bus=0003 Vendor=045e Product=028e Version=0114
+N: Name="Microsoft X-Box 360 pad"
+H: Handlers=event21 js1 
+B: KEY=7cdb000000000000 0 0 0 0
+B: ABS=3003f
+"""
+
+
+def test_gamepads(tmp_path):
+    snes, xbox = gamepads.connected(put(tmp_path, "devices", DEVICES))
+    assert (snes.name, snes.buttons, snes.axes) == ("USB gamepad", 10, (0, 1))
+    assert snes.mednafen_id == "0x0003081fe4010110" "0002000a" "00000000"
+    assert (xbox.buttons, len(xbox.axes)) == (11, 8)
+    absent = tmp_path / "rien.cfg"
+
+    args = gamepads.mednafen_args([snes], absent)
+    opts = dict(zip(args[::2], args[1::2]))
+    assert opts["-pce.input.port1.gamepad.up"].endswith(f"joystick {snes.mednafen_id} abs_1-")
+    assert opts["-pce.input.port1.gamepad.run"].endswith("button_9")
+    args = gamepads.mednafen_args([xbox], absent)
+    assert args[1].endswith("abs_7-")       # croix « hat » après les 6 axes
+    mine = put(tmp_path, "m.cfg", f"pce.input.port1.gamepad.i joystick {snes.mednafen_id} button_0".encode())
+    assert gamepads.mednafen_args([snes], mine) == []
+
+    args = gamepads.mupen_args([snes])
+    assert "Input-SDL-Control1[X Axis]=axis(0-,0+)" in args
+    assert "Input-SDL-Control1[Start]=button(9)" in args
+    args = gamepads.mupen_args([xbox])
+    assert "Input-SDL-Control1[DPad U]=hat(0 Up)" in args
+    assert "Input-SDL-Control1[C Button L]=axis(3-)" in args
+    unknown = gamepads.Pad("?", 3, 0xfffe, 0xfffe, 3, 0, (0, 1), 4)
+    assert gamepads.mednafen_args([unknown], absent) == gamepads.mupen_args([unknown]) == []
+    assert gamepads.connected(tmp_path / "absent") == []
 
 
 def test_catalogue():

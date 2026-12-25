@@ -11,7 +11,7 @@ from PySide6.QtCore import (Property, QObject, QProcess, QThread, QTimer, QUrl, 
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 
-from . import __version__, engines
+from . import __version__, engines, gamepads
 from .library import Library
 from .scanner import scan
 from .systems import BY_ID, SYSTEMS
@@ -106,7 +106,7 @@ class Backend(QObject):
         self.busyChanged.emit()
 
     def _poll_pads(self):
-        pads = engines.controllers()
+        pads = [p.name for p in gamepads.connected()]
         if pads != self._pads:
             self._pads = pads
             self.padsChanged.emit()
