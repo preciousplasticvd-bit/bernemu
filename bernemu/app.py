@@ -232,6 +232,10 @@ class Backend(QObject):
 
 
 def main() -> int:
+    # Transmis aux émulateurs : la disposition des boutons de centaines de manettes,
+    # dont beaucoup sont inconnues de la version de SDL2 fournie par Debian.
+    os.environ.setdefault("SDL_GAMECONTROLLERCONFIG_FILE",
+                          str(HERE / "data" / "gamecontrollerdb.txt"))
     app = QGuiApplication(sys.argv)
     app.setApplicationName("BernEMU")
     app.setDesktopFileName("bernemu")

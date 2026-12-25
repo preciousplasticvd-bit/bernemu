@@ -128,3 +128,10 @@ def test_catalogue():
     assert len(exts) == len(set(exts))
     folders = [f for s in SYSTEMS for f in s.folders]
     assert len(folders) == len(set(folders))
+
+
+def test_gamepad_database():
+    """La manette de référence (081f:e401) doit rester dans la base fournie."""
+    from pathlib import Path
+    db = Path(engines.__file__).parent / "data/gamecontrollerdb.txt"
+    assert "030000001f08000001e4000010010000," in db.read_text()
