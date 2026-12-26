@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 from . import gamepads
+from .scanner import m3u_files
 from .systems import ROMSET_SYSTEMS, SYSTEMS, Engine, System
 
 HOME = Path.home()
@@ -46,7 +47,7 @@ def program_path(name: str) -> str | None:
 def is_ready(engine: Engine) -> bool:
     if engine.kind == "core":
         return bool(core_path(engine) and program_path("retroarch"))
-    return bool(program_path(engine.target))
+    return all(program_path(n) for n in (engine.target, *(h for h, _ in engine.helpers)))
 
 
 def ready_engine(system: System) -> Engine | None:
@@ -55,7 +56,8 @@ def ready_engine(system: System) -> Engine | None:
 
 def available_packages() -> set[str]:
     """Paquets du catalogue réellement proposés par les dépôts de ce PC."""
-    wanted = sorted({e.package for s in SYSTEMS for e in s.engines if e.package} | {"retroarch"})
+    wanted = sorted({e.package for s in SYSTEMS for e in s.engines if e.package}
+                    | {p for s in SYSTEMS for e in s.engines for _, p in e.helpers} | {"retroarch"})
     try:
         out = subprocess.run(["apt-cache", "policy", *wanted], capture_output=True, text=True,
                              env={**os.environ, "LC_ALL": "C"}, timeout=30).stdout
@@ -74,9 +76,10 @@ def packages_for(system: System, available: set[str]) -> list[str]:
     """Paquets à installer pour le meilleur moteur disponible."""
     for e in system.engines:
         if e.package in available:
-            if e.kind == "program":
-                return [e.package]
-            if "retroarch" in available:
+            helpers = [p for _, p in e.helpers]
+            if e.kind == "program" and available.issuperset(helpers):
+                return [e.package, *helpers]
+            if e.kind == "core" and "retroarch" in available:
                 return ["retroarch", e.package]
     return []
 
@@ -122,28 +125,113 @@ def write_retroarch_config() -> Path:
     return cfg
 
 
+def _cached(source: Path, needed: int, build) -> Path:
+    """Dossier du cache contenant `source` préparé par `build(dossier)`.
+
+    Un seul jeu est gardé : relancer le même est immédiat, un autre le remplace.
+    """
+    stat = source.stat()
+    stamp = f"{source}\n{stat.st_size}\n{stat.st_mtime_ns}"
+    ready, work = CACHE / "jeu", CACHE / "en-cours"
+    mark = ready / ".source"
+    if mark.exists() and mark.read_text() == stamp:
+        return ready
+    for folder in (ready, work):
+        if folder.exists():
+            shutil.rmtree(folder)
+    work.mkdir(parents=True)
+    if shutil.disk_usage(work).free < needed + 200_000_000:
+        raise LaunchError(f"Pas assez de place : il faut {needed // 1_000_000 + 200} Mo "
+                          f"libres dans {CACHE}.")
+    build(work)
+    (work / ".source").write_text(stamp)
+    work.rename(ready)
+    return ready
+
+
 def unzipped(system: System, path: Path) -> Path:
-    """Extrait le jeu d'un .zip dans le cache, qui ne garde qu'un jeu à la fois."""
+    """Extrait le jeu d'un .zip dans le cache."""
     if path.suffix.lower() != ".zip":
         return path
-    folder = CACHE / "jeu"
     try:
         with zipfile.ZipFile(path) as z:
             info = next((i for i in z.infolist()
                          if Path(i.filename).suffix.lower().lstrip(".") in system.exts), None)
             if not info:
                 raise LaunchError("Ce .zip ne contient aucun jeu reconnu.")
-            target = folder / Path(info.filename).name
-            if target.exists() and target.stat().st_size == info.file_size:
-                return target
-            folder.mkdir(parents=True, exist_ok=True)
-            for old in folder.iterdir():
-                old.unlink()
-            with z.open(info) as src, open(target, "wb") as dst:
-                shutil.copyfileobj(src, dst)
-            return target
+            name = Path(info.filename).name
+
+            def build(folder: Path):
+                with z.open(info) as src, open(folder / name, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            return _cached(path, info.file_size, build) / name
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError) as e:
         raise LaunchError(f"Impossible d'ouvrir ce .zip : {e}") from e
+
+
+def disc_image(path: Path) -> Path:
+    """Image lisible par pcsxr : premier disque d'un .m3u, et .chd converti en .cue."""
+    if path.suffix.lower() == ".m3u":
+        discs = m3u_files(path)
+        if not discs or not discs[0].exists():
+            raise LaunchError(f"Le disque indiqué dans {path.name} est introuvable.")
+        path = discs[0]
+    if path.suffix.lower() != ".chd":
+        return path
+
+    def build(folder: Path):
+        run = subprocess.run(
+            [program_path("chdman"), "extractcd", "-i", str(path),
+             "-o", str(folder / "disque.cue"), "-ob", str(folder / "disque.bin")],
+            capture_output=True, text=True, errors="replace")
+        if run.returncode:
+            raise LaunchError(f"Impossible de convertir {path.name}.\n{run.stderr[-300:]}")
+    try:
+        with open(path, "rb") as f:         # taille décompressée, dans l'en-tête CHD v5
+            head = f.read(40)
+        size = int.from_bytes(head[32:40], "big") if head[:8] == b"MComprHD" else 0
+        return _cached(path, size, build) / "disque.cue"
+    except OSError as e:
+        raise LaunchError(f"Impossible de lire {path.name} : {e}") from e
+
+
+def prepare_pcsxr() -> None:
+    """Crée la configuration de pcsxr, sans laquelle il refuse de démarrer sans menu.
+
+    Une configuration existante est gardée. Seul le BIOS simulé (HLE) est remplacé
+    si l'utilisateur a ajouté le vrai dans le dossier BIOS de BernEMU.
+    """
+    base = HOME / ".pcsxr"
+    cfg = base / "pcsxr.cfg"
+    BIOS_DIR.mkdir(parents=True, exist_ok=True)
+    # scph1001.bin, SCPH1001.BIN… : un vrai BIOS PS1 pèse exactement 512 Ko.
+    found = sorted(p.name for p in BIOS_DIR.iterdir()
+                   if re.fullmatch(r"scph.*\.bin", p.name, re.I) and p.stat().st_size == 524288)
+    bios = next((n for n in found if re.search("5501|7001|1001", n)), found[0] if found else "HLE")
+    video = base / "plugins/dfxvideo.cfg"
+    if not video.exists():
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_text("ResX = 640\nResY = 480\nNoStretch = 0\nDithering = 0\nFullScreen = 1\n"
+                         "ShowFPS = 0\nMaintain43 = 1\nUseFrameLimit = 1\nUseFrameSkip = 0\n"
+                         "FPSDetection = 2\nFrameRate = 600.0\nCfgFixes = 0\nUseFixes = 0\n")
+    if cfg.exists():
+        text = cfg.read_text(errors="replace")
+        if re.search(r"^Gpu = \S", text, re.M):
+            if bios != "HLE" and re.search(r"^Bios = HLE$", text, re.M):
+                text = re.sub(r"^Bios = .*$", f"Bios = {bios}", text, flags=re.M)
+                text = re.sub(r"^BiosDir = .*$", lambda _: f"BiosDir = {BIOS_DIR}/", text, flags=re.M)
+                cfg.write_text(text)
+            return
+    (base / "memcards").mkdir(parents=True, exist_ok=True)
+    values = {
+        "Bios": bios, "Gpu": "libDFXVideo.so", "Spu": "libDFSound.so",
+        "Cdr": "libDFCdrom.so", "Sio1": "libBladeSio1.so", "Net": "Disabled",
+        "Pad1": "libDFInput.so", "Pad2": "libDFInput.so",
+        "Mcd1": base / "memcards/card1.mcd", "Mcd2": base / "memcards/card2.mcd",
+        "BiosDir": f"{BIOS_DIR}/", "PluginsDir": f"{base}/plugins/", "IsoImgDir": "",
+        "PsxAuto": 1,           # détecte la région du jeu
+    }
+    cfg.write_text("".join(f"{k} = {v}\n" for k, v in values.items()))
 
 
 def launch_command(system: System, rom: str) -> list[str]:
@@ -160,14 +248,17 @@ def launch_command(system: System, rom: str) -> list[str]:
                 "-L", str(core_path(engine)), str(path)]
     if engine.unzip:
         path = unzipped(system, path)
-    values = {"rom": str(path), "dir": str(path.parent),
-              "parent": str(path.parent.parent), "stem": path.stem}
     pads = []
     if engine.target == "mednafen":
         home = Path(os.environ.get("MEDNAFEN_HOME") or HOME / ".mednafen")
         pads = gamepads.mednafen_args(gamepads.connected(), home / "mednafen.cfg")
     elif engine.target == "mupen64plus":
         pads = gamepads.mupen_args(gamepads.connected())
+    elif engine.target == "pcsxr":
+        prepare_pcsxr()
+        path = disc_image(path)
+    values = {"rom": str(path), "dir": str(path.parent),
+              "parent": str(path.parent.parent), "stem": path.stem}
     return [program_path(engine.target), *pads, *(a.format(**values) for a in engine.args)]
 
 

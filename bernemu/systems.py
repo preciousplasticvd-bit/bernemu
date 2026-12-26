@@ -16,6 +16,7 @@ class Engine:
     package: str = ""             # paquet Debian ; vide = non fourni par Debian
     args: tuple[str, ...] = ()    # pour un programme : {rom}, {dir}, {parent}, {stem}
     unzip: bool = False           # le programme ne sait pas ouvrir un .zip
+    helpers: tuple[tuple[str, str], ...] = ()  # (exécutable, paquet) indispensables
 
 
 @dataclass(frozen=True)
@@ -78,7 +79,8 @@ SYSTEMS: tuple[System, ...] = (
     System("psx", "PlayStation 1",
            (Engine("core", "mednafen_psx", "libretro-beetle-psx"),
             Engine("core", "mednafen_psx_hw"), Engine("core", "pcsx_rearmed"),
-            Engine("program", "pcsxr", "pcsxr", ("-nogui", "-cdfile", "{rom}"))),
+            Engine("program", "pcsxr", "pcsxr", ("-nogui", "-cdfile", "{rom}"),
+                   helpers=(("chdman", "mame-tools"),))),
            (), DISC, ("psx", "ps1", "playstation", "playstation1", "psone", "sonyplaystation"),
            Bios(("scph5500.bin", "scph5501.bin", "scph5502.bin"),
                 "Copie le BIOS de ta console (scph5501.bin pour l'Amérique du Nord).")),

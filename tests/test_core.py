@@ -147,7 +147,7 @@ def test_zip_extracted_for_n64(pc):
             z.writestr(f"dossier/{name}.z64", name)
         rom = engines.Path(engines.launch_command(n64, str(root / f"{name}.zip"))[-1])
         assert rom.read_text() == name
-    assert [p.name for p in rom.parent.iterdir()] == ["deux.z64"]
+    assert sorted(p.name for p in rom.parent.iterdir()) == [".source", "deux.z64"]
     put(root, "faux.zip")
     with pytest.raises(engines.LaunchError, match="zip"):
         engines.launch_command(n64, str(root / "faux.zip"))
@@ -155,9 +155,43 @@ def test_zip_extracted_for_n64(pc):
     assert engines.launch_command(n64, str(plain))[-1] == str(plain)
 
 
+def test_pcsxr(pc, monkeypatch):
+    root, bins = pc
+    monkeypatch.setattr(engines, "HOME", root / "home")
+    psx = BY_ID["psx"]
+    bins.add("pcsxr")
+    assert engines.ready_engine(psx) is None        # chdman manque
+    bins.add("chdman")
+    calls = []
+
+    def chdman(cmd, **_):
+        calls.append(cmd)
+        engines.Path(cmd[cmd.index("-o") + 1]).write_text("cue")
+        return engines.subprocess.CompletedProcess(cmd, 0, "", "")
+    monkeypatch.setattr(engines.subprocess, "run", chdman)
+    put(root, "PS1/ff (Disc 1).chd"); put(root, "PS1/ff (Disc 2).chd")
+    m3u = put(root, "PS1/ff.m3u", b"ff (Disc 1).chd\r\nff (Disc 2).chd\r\n")
+    for _ in range(2):
+        cmd = engines.launch_command(psx, str(m3u))
+    assert cmd == ["/usr/games/pcsxr", "-nogui", "-cdfile", str(root / "cache/jeu/disque.cue")]
+    assert len(calls) == 1 and str(root / "PS1/ff (Disc 1).chd") in calls[0]
+    cfg = root / "home/.pcsxr/pcsxr.cfg"
+    assert "Bios = HLE\n" in cfg.read_text()
+    # Un vrai BIOS ajouté plus tard est utilisé ; les autres réglages restent.
+    cfg.write_text(cfg.read_text().replace("libDFXVideo", "libpeopsxgl"))
+    put(root, "data/bios/SCPH1001.BIN", bytes(524288))
+    engines.launch_command(psx, str(m3u))
+    assert "Bios = SCPH1001.BIN\n" in cfg.read_text() and "libpeopsxgl" in cfg.read_text()
+    m3u.write_text("absent.chd")
+    with pytest.raises(engines.LaunchError, match="introuvable"):
+        engines.launch_command(psx, str(m3u))
+
+
 def test_packages():
     pce = BY_ID["pce"]
     assert engines.packages_for(pce, {"retroarch", "mednafen"}) == ["mednafen"]
+    assert engines.packages_for(BY_ID["psx"], {"pcsxr"}) == []
+    assert engines.packages_for(BY_ID["psx"], {"pcsxr", "mame-tools"}) == ["pcsxr", "mame-tools"]
     assert engines.packages_for(BY_ID["nes"], {"libretro-nestopia"}) == []
     assert engines.packages_for(BY_ID["dreamcast"], {"retroarch"}) == []
 

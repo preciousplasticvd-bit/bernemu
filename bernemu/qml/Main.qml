@@ -249,11 +249,15 @@ ApplicationWindow {
                         + "- **Échap**, deux fois : quitter et revenir à BernEMU.\n"
                         + "- **F1**, ou **Start + Select** à la manette : ouvrir le menu.\n"
                         + "- **F2** : sauvegarder la partie. **F4** : la recharger.\n\n"
+                        + "## En jeu, sur PlayStation 1\n\n"
+                        + "- **Échap** : quitter et revenir à BernEMU.\n"
+                        + "- **F1** : sauvegarder la partie. **F3** : la recharger.\n"
+                        + "- Le premier lancement d'un disque .chd prend quelques secondes, le temps de le convertir.\n\n"
                         + "## Un jeu n'est pas reconnu ?\n\n"
                         + "Certains fichiers, comme .iso, .chd ou .zip, servent à plusieurs consoles. "
                         + "Range-les dans un dossier au nom de la console : psx, psp, dreamcast, neogeo, mame…\n\n"
                         + "## Le BIOS\n\n"
-                        + "La PlayStation 1 a besoin du BIOS, le programme de démarrage de la console. "
+                        + "Le BIOS est le programme de démarrage de la console. Sur PlayStation 1, certains jeux marchent mieux avec le vrai. "
                         + "BernEMU ne le fournit pas, car il est protégé par le droit d'auteur. Copie le tien dans :\n\n"
                         + backend.biosDir + "\n\nBernEMU " + backend.version
                 }

@@ -33,6 +33,21 @@ class ScanThread(QThread):
         self.done.emit(result)
 
 
+class LaunchThread(QThread):
+    """Prépare le jeu sans figer la fenêtre : un disque PS1 prend quelques secondes."""
+    done = Signal(object)               # commande, ou texte d'erreur
+
+    def __init__(self, system, path: str, parent=None):
+        super().__init__(parent)
+        self.system, self.path = system, path
+
+    def run(self):
+        try:
+            self.done.emit(engines.launch_command(self.system, self.path))
+        except (engines.LaunchError, OSError) as e:
+            self.done.emit(str(e))
+
+
 class Backend(QObject):
     changed = Signal()
     busyChanged = Signal()
@@ -50,6 +65,7 @@ class Backend(QObject):
         self._game: QProcess | None = None
         self._install: QProcess | None = None
         self._scan: ScanThread | None = None
+        self._launch: LaunchThread | None = None
         self._log = ""
         if DEMO.exists():
             library.add([(str(DEMO), "Démo BernEMU", "nes")])
@@ -188,15 +204,20 @@ class Backend(QObject):
 
     @Slot(int)
     def play(self, game_id: int):
-        if self._game:
+        if self._busy:
             return
         game = self.library.get(game_id)
         if not game:
             return
-        try:
-            command = engines.launch_command(BY_ID[game["system"]], game["path"])
-        except engines.LaunchError as e:
-            self.message.emit(game["title"], str(e))
+        self._set_busy(f"Préparation de {game['title']}…")
+        self._launch = LaunchThread(BY_ID[game["system"]], game["path"], self)
+        self._launch.done.connect(lambda command: self._start(game, command))
+        self._launch.start()
+
+    def _start(self, game, command):
+        if isinstance(command, str):
+            self._set_busy("")
+            self.message.emit(game["title"], command)
             return
         p = self._game = QProcess(self)
         p.setProcessChannelMode(QProcess.MergedChannels)
@@ -205,7 +226,7 @@ class Backend(QObject):
         p.finished.connect(lambda code, status: self._game_over(code, status))
         p.errorOccurred.connect(lambda err: err == QProcess.FailedToStart
                                 and self._game_over(-1, QProcess.CrashExit))
-        self.library.played(game_id)
+        self.library.played(game["id"])
         self._set_busy(f"{game['title']} est en cours…")
         p.start(command[0], command[1:])
 
