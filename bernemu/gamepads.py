@@ -267,3 +267,26 @@ def write_pcsxr_pad(pads: list[Pad], config: Path) -> None:
     lines += ["[PAD2]", "DevNum=-1"]
     config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text("\n".join(lines) + "\n")
+
+
+# --- RPCS3 ------------------------------------------------------------------
+# Codes ABS d'une manette moderne : deux sticks, deux gâchettes et la croix.
+MODERN_AXES = {0, 1, 2, 3, 4, 5, 0x10, 0x11}
+SONY = 0x054C
+
+
+def write_rpcs3_pad(pads: list[Pad], config: Path) -> None:
+    """Choisit la manette dans RPCS3, qui n'écoute que le clavier au départ.
+
+    Un réglage existant est gardé. Les boutons par défaut de RPCS3 conviennent aux
+    manettes modernes ; les autres se règlent dans RPCS3.
+    """
+    pad = next((p for p in pads if MODERN_AXES.issubset(p.axes)), None)
+    if not pad or config.exists():
+        return
+    name = pad.name.replace("\\", "\\\\").replace('"', '\\"')
+    lines = ["Player 1 Input:", "  Handler: Evdev", f'  Device: "{name}"', '  Buddy Device: "Null"']
+    if pad.vendor == SONY:      # Linux y nomme X le triangle et Y le carré
+        lines += ["  Config:", "    Square: Y", "    Triangle: X"]
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("\n".join(lines) + "\n")

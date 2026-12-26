@@ -168,7 +168,7 @@ ApplicationWindow {
                                 const n = win.current.note ? "\n" + win.current.note : ""
                                 switch (win.current.state) {
                                 case "install": return "Il manque le moteur qui imite cette console. BernEMU peut l'installer depuis " + win.current.source + "." + n
-                                case "bios": return "Cette console a besoin de son BIOS. " + win.current.note
+                                case "bios": return "Cette console a besoin de son logiciel d'origine (BIOS). " + win.current.note
                                 case "none": return "Aucun moteur pour cette console dans les dépôts de ce PC. Elle viendra dans une prochaine version." + n
                                 }
                                 return win.current.note
@@ -177,6 +177,9 @@ ApplicationWindow {
                         Btn { visible: win.current !== null && win.current.state === "install"
                               text: "Installer"; primary: true; enabled: !backend.busy
                               onClicked: backend.install(win.current.id) }
+                        Btn { visible: win.current !== null && win.current.state === "bios" && win.current.url !== ""
+                              text: "Site officiel"; onClicked: Qt.openUrlExternally(win.current.url)
+                              }
                         Btn { visible: win.current !== null && win.current.state === "bios"
                               text: "Ouvrir le dossier"; onClicked: backend.openBiosFolder() }
                         Btn { visible: win.current !== null && win.current.state === "bios"
@@ -253,6 +256,11 @@ ApplicationWindow {
                         + "- **Échap** : quitter et revenir à BernEMU.\n"
                         + "- **F1** : sauvegarder la partie. **F3** : la recharger.\n"
                         + "- Le premier lancement d'un disque .chd prend quelques secondes, le temps de le convertir.\n\n"
+                        + "## En jeu, sur PlayStation 3\n\n"
+                        + "- **Échap** : quitter et revenir à BernEMU. **Ctrl+S** : sauvegarder l'état du jeu.\n"
+                        + "- Si l'émulateur RPCS3 montre un message d'accueil, coche la case pour l'accepter, et décoche « Show at startup » pour ne plus le voir.\n"
+                        + "- Le premier démarrage d'un jeu peut prendre plusieurs minutes, le temps de le préparer pour ton PC.\n"
+                        + "- Un jeu peut être un fichier .iso ou un dossier qui contient PS3_GAME. Un .iso chiffré a besoin de sa clé .dkey à côté de lui.\n\n"
                         + "## Un jeu n'est pas reconnu ?\n\n"
                         + "Certains fichiers, comme .iso, .chd ou .zip, servent à plusieurs consoles. "
                         + "Range-les dans un dossier au nom de la console : psx, psp, dreamcast, neogeo, mame…\n\n"

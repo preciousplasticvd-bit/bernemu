@@ -4,7 +4,7 @@ Installe les émulateurs, range tes ROMs et lance tes jeux, sur MX Linux 25 (bas
 
 ## Installer
 
-    sudo apt install ./bernemu_0.1.6_all.deb
+    sudo apt install ./bernemu_0.1.7_all.deb
 
 BernEMU apparaît ensuite dans le menu, section Jeux.
 
@@ -22,8 +22,9 @@ BernEMU apparaît ensuite dans le menu, section Jeux.
 - `bernemu/systems.py` : catalogue des consoles et de leurs émulateurs
 - `bernemu/scanner.py` : reconnaissance des ROMs, sans jamais les modifier
 - `bernemu/library.py` : bibliothèque SQLite
-- `bernemu/engines.py` : installation (APT) et lancement
-- `bernemu/gamepads.py` : réglage automatique des manettes (mednafen, mupen64plus)
+- `bernemu/engines.py` : installation (APT, Flathub, AppImage officielle) et lancement
+- `bernemu/fetch.py` : téléchargement d'une AppImage, vérifiée par taille et SHA-256
+- `bernemu/gamepads.py` : réglage automatique des manettes (mednafen, mupen64plus, pcsxr, RPCS3)
 - `bernemu/app.py`, `bernemu/qml/` : interface
 - `demo/` : petit jeu NES original, écrit pour BernEMU
 

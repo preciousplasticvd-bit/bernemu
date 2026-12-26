@@ -84,16 +84,22 @@ class Backend(QObject):
                 state = "bios"
             elif engine:
                 state = "ready"
-            elif engines.packages_for(s, self._available) or engines.flatpak_for(s):
+            elif engines.packages_for(s, self._available) or engines.flatpak_for(s) or engines.appimage_for(s):
                 state = "install"
             else:
                 state = "none"
             note = s.bios.note if state == "bios" else s.note
             out.append({"id": s.id, "name": s.name, "state": state, "note": note,
-                        "source": "les dépôts de MX Linux" if engines.packages_for(s, self._available)
-                        else "Flathub, un catalogue d'applications Linux (300 Mo ou plus)",
+                        "source": self._source(s), "url": s.bios.url if s.bios else "",
                         "count": counts.get(s.id, 0)})
         return out
+
+    def _source(self, system) -> str:
+        if engines.packages_for(system, self._available):
+            return "les dépôts de MX Linux"
+        if engines.flatpak_for(system):
+            return "Flathub, un catalogue d'applications Linux (300 Mo ou plus)"
+        return "la page officielle de ses développeurs (environ 85 Mo)"
 
     @Property("QVariantList", notify=changed)
     def games(self):
@@ -196,9 +202,15 @@ class Backend(QObject):
         self._set_busy("")
         self.changed.emit()
         if engines.ready_engine(system):
-            self.message.emit("C'est prêt", f"Tu peux maintenant jouer sur {system.name}.")
+            if engines.missing_bios(system, engines.ready_engine(system)):
+                self.message.emit("L'émulateur est installé", system.bios.note)
+            else:
+                self.message.emit("C'est prêt", f"Tu peux maintenant jouer sur {system.name}.")
         elif code in (126, 127):
             self.message.emit("Installation annulée", "Le mot de passe n'a pas été confirmé.")
+        elif engines.appimage_for(system):
+            self.message.emit("L'installation a échoué",
+                              "Vérifie ta connexion Internet, puis réessaie.\n\n" + output[-600:])
         else:
             self.message.emit("L'installation a échoué",
                               "Vérifie ta connexion Internet et ouvre MX Updater pour mettre à jour "

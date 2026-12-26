@@ -1,8 +1,12 @@
+import hashlib
+import io
+import os
+import struct
 import zipfile
 
 import pytest
 
-from bernemu import engines, gamepads
+from bernemu import engines, fetch, gamepads
 from bernemu.library import Library
 from bernemu.scanner import clean_title, name_system, scan
 from bernemu.systems import BY_ID, SYSTEMS
@@ -206,6 +210,96 @@ def test_psp_flatpak(pc, monkeypatch):
         z.writestr("zip.iso", "x")
     assert found(root / "psp")[0] == {"jeu.iso": "psp", "zip.zip": "psp"}
     assert engines.launch_command(psp, str(root / "psp/zip.zip"))[-1].endswith("cache/jeu/zip.iso")
+
+
+def sfo(title):
+    keys, value = b"CATEGORY\0TITLE\0", b"DG\0\0" + title.encode() + b"\0"
+    head = struct.pack("<4sIIII", b"\0PSF", 0x101, 52, 52 + len(keys), 2)
+    return (head + struct.pack("<HHIII", 0, 0x204, 3, 4, 0)
+            + struct.pack("<HHIII", 9, 0x204, len(value) - 4, len(value) - 4, 4) + keys + value)
+
+
+def test_ps3_scan(tmp_path):
+    put(tmp_path, "Jeux/BLUS1/PS3_GAME/PARAM.SFO", sfo("Mon jeu\nPS3"))
+    put(tmp_path, "Jeux/BLUS1/PS3_GAME/USRDIR/EBOOT.BIN")
+    put(tmp_path, "Jeux/BLUS1/PS3_GAME/USRDIR/data.iso")
+    put(tmp_path, "Jeux/NPUB2/PARAM.SFO", b"abime")
+    put(tmp_path, "Jeux/NPUB2/USRDIR/EBOOT.BIN")
+    put(tmp_path, "divers/disque (USA).iso", b"\0" * 2048 + b"PlayStation3\0\0\0\0")
+    put(tmp_path, "PS3/chiffre.iso")
+    games = {(os.path.basename(p), t, s) for p, t, s in scan(tmp_path).games}
+    assert games == {("BLUS1", "Mon jeu PS3", "ps3"), ("NPUB2", "NPUB2", "ps3"),
+                     ("disque (USA).iso", "disque", "ps3"), ("chiffre.iso", "chiffre", "ps3")}
+
+
+def test_ps3_launch(pc, monkeypatch):
+    root, _ = pc
+    monkeypatch.setattr(engines, "APPS", root / "apps")
+    monkeypatch.setattr(engines, "RPCS3", root / "rpcs3")
+    monkeypatch.setattr(gamepads, "connected", lambda: [])
+    ps3 = BY_ID["ps3"]
+    app = root / "apps/rpcs3.AppImage"
+    assert engines.install_command(ps3, set())[-3:] == [
+        "RPCS3/rpcs3-binaries-linux", "_linux64.AppImage", str(app)]
+    iso = put(root, "ps3/jeu.iso")
+    # Faux RPCS3 : installe le logiciel système seulement si le fichier est bon.
+    put(root, "apps/rpcs3.AppImage", f"""#!/bin/sh
+echo "$@" >> {root}/log
+grep -q bon "$3" && mkdir -p {root}/rpcs3/dev_flash/vsh/etc && echo 4.93 > {root}/rpcs3/dev_flash/vsh/etc/version.txt
+exit 0
+""".encode())
+    assert engines.ready_engine(ps3) is None        # pas encore exécutable
+    app.chmod(0o755)
+    engine = engines.ready_engine(ps3)
+    assert engine and engines.missing_bios(ps3, engine)
+    pup = engines.BIOS_DIR / "ps3updat.pup"
+    pup.parent.mkdir(parents=True, exist_ok=True)
+    pup.write_text("abime")
+    assert not engines.missing_bios(ps3, engine)
+    with pytest.raises(engines.LaunchError, match="incomplet"):
+        engines.launch_command(ps3, str(iso))
+    pup.write_text("bon")
+    expected = [str(app), "--no-gui", "--fullscreen", str(iso)]
+    assert engines.launch_command(ps3, str(iso)) == expected
+    assert "game_window_stop=Esc" in (root / "rpcs3/GuiConfigs/CurrentSettings.ini").read_text()
+    pup.unlink()
+    assert engines.launch_command(ps3, str(iso)) == expected
+    assert (root / "log").read_text().count("--installfw") == 2
+
+
+def test_fetch(tmp_path):
+    repo, data = "RPCS3/rpcs3-binaries-linux", b"programme"
+    base = f"https://github.com/{repo}/releases/download/b1/"
+    asset = {"name": "rpcs3_linux64.AppImage", "size": len(data),
+             "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
+             "browser_download_url": base + "rpcs3_linux64.AppImage"}
+    other = dict(asset, name="rpcs3_linux64.AppImage.zsync")
+    url, size, digest = fetch.pick({"assets": [other, asset]}, repo, "_linux64.AppImage")
+    target = tmp_path / "apps/rpcs3.AppImage"
+    for wrong in (b"programmE", b"prog", data * 2):
+        with pytest.raises(fetch.FetchError):
+            fetch.download(url, size, digest, target, lambda *a, **k: io.BytesIO(wrong))
+        assert list(target.parent.iterdir()) == []
+    fetch.download(url, size, digest, target, lambda *a, **k: io.BytesIO(data))
+    assert target.read_bytes() == data and os.access(target, os.X_OK)
+    for bad in ({"digest": None}, {"browser_download_url": "https://exemple.org/x"}, {"name": "x"}):
+        with pytest.raises(fetch.FetchError):
+            fetch.pick({"assets": [dict(asset, **bad)]}, repo, "_linux64.AppImage")
+
+
+def test_rpcs3_pad(tmp_path):
+    source = put(tmp_path, "devices", b'''I: Bus=0003 Vendor=045e Product=028e Version=0110
+N: Name="Microsoft X-Box 360 pad"
+H: Handlers=event20 js0
+B: KEY=7cdb000000000000 0 0 0 0
+B: ABS=3003f
+''')
+    cfg = tmp_path / "input/Default.yml"
+    gamepads.write_rpcs3_pad(gamepads.connected(source), cfg)
+    assert 'Device: "Microsoft X-Box 360 pad"' in cfg.read_text()
+    cfg.write_text("perso")
+    gamepads.write_rpcs3_pad(gamepads.connected(source), cfg)
+    assert cfg.read_text() == "perso"
 
 
 def test_packages():

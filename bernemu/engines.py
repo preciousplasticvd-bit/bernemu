@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import sysconfig
 import zipfile
 from pathlib import Path
@@ -22,6 +23,9 @@ DEFAULT_CFG = Path("/etc/retroarch.cfg")
 
 FLATPAK_DIRS = [HOME / ".local/share/flatpak/app", Path("/var/lib/flatpak/app")]
 FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+
+APPS = DATA / "apps"
+RPCS3 = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "rpcs3"
 
 CORE_DIRS = [
     Path("/usr/lib") / (sysconfig.get_config_var("MULTIARCH") or "x86_64-linux-gnu") / "libretro",
@@ -47,12 +51,18 @@ def program_path(name: str) -> str | None:
     return shutil.which(name, path=os.environ.get("PATH", "") + ":/usr/games:/usr/local/games")
 
 
+def appimage_path(engine: Engine) -> Path:
+    return APPS / f"{engine.target}.AppImage"
+
+
 def is_ready(engine: Engine) -> bool:
     if engine.kind == "core":
         return bool(core_path(engine) and program_path("retroarch"))
     if engine.kind == "flatpak":
         return bool(program_path("flatpak")
                     and any((d / engine.target).is_dir() for d in FLATPAK_DIRS))
+    if engine.kind == "appimage":
+        return os.access(appimage_path(engine), os.X_OK)
     return all(program_path(n) for n in (engine.target, *(h for h, _ in engine.helpers)))
 
 
@@ -97,6 +107,10 @@ def flatpak_for(system: System) -> str:
     return next((e.target for e in system.engines if e.kind == "flatpak"), "")
 
 
+def appimage_for(system: System) -> Engine | None:
+    return next((e for e in system.engines if e.kind == "appimage"), None)
+
+
 def install_command(system: System, available: set[str]) -> list[str]:
     packages = packages_for(system, available)
     app = flatpak_for(system)
@@ -105,12 +119,29 @@ def install_command(system: System, available: set[str]) -> list[str]:
         return ["sh", "-c", 'flatpak remote-add --user --if-not-exists flathub "$1" && '
                 'exec flatpak install --user -y --noninteractive flathub "$2"',
                 "sh", FLATHUB, app]
+    image = appimage_for(system)
+    if not packages and image:
+        return [sys.executable, str(Path(__file__).with_name("fetch.py")),
+                image.source, image.suffix, str(appimage_path(image))]
     if not packages:
         raise LaunchError(f"Aucun moteur pour {system.name} dans les dépôts de ce PC.")
     return ["pkexec", "apt-get", "install", "-y", *packages]
 
 
+def ps3_firmware() -> Path | None:
+    """Le logiciel système de la PS3 copié par l'utilisateur, PS3UPDAT.PUP."""
+    if not BIOS_DIR.is_dir():
+        return None
+    return next((p for p in sorted(BIOS_DIR.iterdir()) if p.name.upper() == "PS3UPDAT.PUP"), None)
+
+
+def _ps3_ready() -> bool:
+    return (RPCS3 / "dev_flash/vsh/etc/version.txt").exists()
+
+
 def missing_bios(system: System, engine: Engine | None) -> bool:
+    if engine and engine.target == "rpcs3":
+        return not (_ps3_ready() or ps3_firmware())
     # pcsxr possède un BIOS de remplacement ; seuls les cœurs l'exigent ici.
     if not system.bios or (engine and engine.kind != "core"):
         return False
@@ -253,6 +284,29 @@ def prepare_pcsxr() -> None:
     cfg.write_text("".join(f"{k} = {v}\n" for k, v in values.items()))
 
 
+def prepare_rpcs3(program: str) -> None:
+    """Règle RPCS3 au premier lancement et y installe le logiciel système de la PS3.
+
+    Des réglages existants ne sont jamais modifiés.
+    """
+    gui = RPCS3 / "GuiConfigs/CurrentSettings.ini"
+    if not gui.exists():
+        gui.parent.mkdir(parents=True, exist_ok=True)
+        # Comme pour les autres consoles, Échap quitte le jeu.
+        gui.write_text("[Shortcuts]\ngame_window_stop=Esc\n"
+                       "game_window_exit_fullscreen=Shift+Esc\n")
+    if _ps3_ready():
+        return
+    try:
+        subprocess.run([program, "--headless", "--installfw", str(ps3_firmware())],
+                       capture_output=True, timeout=900)
+    except subprocess.TimeoutExpired as e:
+        raise LaunchError("L'installation du logiciel système de la PS3 est trop longue.") from e
+    if not _ps3_ready():        # RPCS3 vérifie lui-même le fichier, mais finit sans erreur
+        raise LaunchError("Le logiciel système de la PS3 n'a pas pu être installé. "
+                          "Télécharge de nouveau PS3UPDAT.PUP, il est peut-être incomplet.")
+
+
 def launch_command(system: System, rom: str) -> list[str]:
     path = Path(rom)
     if not path.exists():
@@ -265,6 +319,11 @@ def launch_command(system: System, rom: str) -> list[str]:
     if engine.kind == "core":
         return [program_path("retroarch"), "--config", str(write_retroarch_config()),
                 "-L", str(core_path(engine)), str(path)]
+    if engine.kind == "appimage":
+        program = str(appimage_path(engine))
+        gamepads.write_rpcs3_pad(gamepads.connected(), RPCS3 / "input_configs/global/Default.yml")
+        prepare_rpcs3(program)
+        return [program, *(a.format(rom=path) for a in engine.args)]
     if engine.unzip:
         path = unzipped(system, path)
     pads = []

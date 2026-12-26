@@ -1,8 +1,9 @@
 """Catalogue des consoles : extensions, noms de dossiers et moteurs d'émulation.
 
 Un « moteur » est soit un cœur RetroArch (kind="core"), soit un programme
-autonome (kind="program"), tous deux fournis par les dépôts Debian/MX, soit une
-application Flathub (kind="flatpak"), pour ce que Debian ne fournit pas.
+autonome (kind="program"), tous deux fournis par les dépôts Debian/MX. Pour ce que
+Debian ne fournit pas : une application Flathub (kind="flatpak"), ou le fichier
+AppImage que les développeurs publient eux-mêmes sur GitHub (kind="appimage").
 Les moteurs sont listés par ordre de préférence.
 """
 from __future__ import annotations
@@ -12,10 +13,12 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Engine:
-    kind: str                     # "core", "program" ou "flatpak"
+    kind: str                     # "core", "program", "flatpak" ou "appimage"
     target: str                   # nom du .so (sans _libretro.so), exécutable ou identifiant Flathub
     package: str = ""             # paquet Debian ; vide = non fourni par Debian
     args: tuple[str, ...] = ()    # pour un programme : {rom}, {dir}, {parent}, {stem}
+    source: str = ""              # AppImage : dépôt GitHub des développeurs
+    suffix: str = ""              # AppImage : fin du nom du fichier à prendre
     unzip: bool = False           # le programme ne sait pas ouvrir un .zip
     helpers: tuple[tuple[str, str], ...] = ()  # (exécutable, paquet) indispensables
 
@@ -24,6 +27,7 @@ class Engine:
 class Bios:
     names: tuple[str, ...]        # l'un de ces fichiers suffit
     note: str
+    url: str = ""                 # page officielle où l'obtenir
 
 
 @dataclass(frozen=True)
@@ -85,6 +89,14 @@ SYSTEMS: tuple[System, ...] = (
            (), DISC, ("psx", "ps1", "playstation", "playstation1", "psone", "sonyplaystation"),
            Bios(("scph5500.bin", "scph5501.bin", "scph5502.bin"),
                 "Copie le BIOS de ta console (scph5501.bin pour l'Amérique du Nord).")),
+    System("ps3", "PlayStation 3",
+           (Engine("appimage", "rpcs3", "", ("--no-gui", "--fullscreen", "{rom}"),
+                   source="RPCS3/rpcs3-binaries-linux", suffix="_linux64.AppImage"),),
+           (), ("iso",), ("ps3", "playstation3", "sonyplaystation3"),
+           Bios(("PS3UPDAT.PUP",),
+                "Télécharge le logiciel système de la PS3 (PS3UPDAT.PUP) sur le site de "
+                "PlayStation, puis copie-le dans le dossier.",
+                "https://www.playstation.com/en-us/support/hardware/ps3/system-software/")),
     System("psp", "PlayStation Portable",
            (Engine("core", "ppsspp"), Engine("flatpak", "org.ppsspp.PPSSPP", "",
                                              ("--fullscreen", "--escape-exit", "{rom}"), unzip=True)),

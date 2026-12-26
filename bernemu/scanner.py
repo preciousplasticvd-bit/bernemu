@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,8 +66,35 @@ def _is_genesis(head: bytes) -> bool:
     return head[0x100:0x110].lstrip().startswith(b"SEGA")
 
 
+def ps3_folder_title(folder: Path) -> str | None:
+    """Titre du jeu PS3 extrait dans ce dossier, ou None si ce n'en est pas un."""
+    for game in (folder / "PS3_GAME", folder):
+        if (game / "USRDIR/EBOOT.BIN").is_file() and (game / "PARAM.SFO").is_file():
+            return _sfo_title(_read(game / "PARAM.SFO", 0, 100_000)) or folder.name
+    return None
+
+
+def _sfo_title(data: bytes) -> str:
+    """Champ TITLE d'un PARAM.SFO, la fiche d'identité d'un jeu PlayStation."""
+    try:
+        magic, _, keys, values, count = struct.unpack_from("<4sIIII", data)
+        if magic != b"\0PSF":
+            return ""
+        for i in range(min(count, 500)):
+            key, _, size, _, value = struct.unpack_from("<HHIII", data, 20 + 16 * i)
+            start = keys + key
+            if data[start:data.index(b"\0", start)] == b"TITLE":
+                raw = data[values + value:values + value + size].split(b"\0")[0]
+                return " ".join(raw.decode("utf-8", "replace").split())
+    except (struct.error, ValueError):
+        pass
+    return ""
+
+
 def _disc_system(path: Path) -> str | None:
-    """Lit l'identifiant du secteur 16 d'une image disque."""
+    """Lit l'identifiant d'une image disque : secteur 1 (PS3) ou 16 (PS1, PSP)."""
+    if _read(path, 2048, 12) == b"PlayStation3":
+        return "ps3"
     target = path
     if path.suffix.lower() == ".cue":
         names = cue_files(path)
@@ -154,8 +182,14 @@ def identify(path: Path, root: Path) -> str | None:
 
 def scan(root: str | os.PathLike) -> ScanResult:
     root = Path(root).resolve()
+    result = ScanResult()
     files: list[Path] = []
     for base, dirs, names in os.walk(root):
+        title = ps3_folder_title(Path(base))
+        if title:               # le dossier entier est un seul jeu
+            result.games.append((base, title, "ps3"))
+            dirs.clear()
+            continue
         dirs[:] = sorted(d for d in dirs if not d.startswith("."))
         for name in sorted(names):
             ext = Path(name).suffix.lower().lstrip(".")
@@ -170,7 +204,6 @@ def scan(root: str | os.PathLike) -> ScanResult:
         elif f.suffix.lower() == ".m3u":
             parts.update(m3u_files(f))
 
-    result = ScanResult()
     for f in files:
         if f in parts or f.name.lower() in SUPPORT:
             continue
