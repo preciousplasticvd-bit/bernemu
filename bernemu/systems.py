@@ -19,6 +19,7 @@ class Engine:
     args: tuple[str, ...] = ()    # pour un programme : {rom}, {dir}, {parent}, {stem}
     source: str = ""              # AppImage : dépôt GitHub des développeurs
     suffix: str = ""              # AppImage : fin du nom du fichier à prendre
+    megabytes: int = 0            # AppImage : taille approximative à annoncer
     unzip: bool = False           # le programme ne sait pas ouvrir un .zip
     helpers: tuple[tuple[str, str], ...] = ()  # (exécutable, paquet) indispensables
 
@@ -91,12 +92,19 @@ SYSTEMS: tuple[System, ...] = (
                 "Copie le BIOS de ta console (scph5501.bin pour l'Amérique du Nord).")),
     System("ps3", "PlayStation 3",
            (Engine("appimage", "rpcs3", "", ("--no-gui", "--fullscreen", "{rom}"),
-                   source="RPCS3/rpcs3-binaries-linux", suffix="_linux64.AppImage"),),
+                   source="RPCS3/rpcs3-binaries-linux", suffix="_linux64.AppImage",
+                   megabytes=85),),
            (), ("iso",), ("ps3", "playstation3", "sonyplaystation3"),
            Bios(("PS3UPDAT.PUP",),
                 "Télécharge le logiciel système de la PS3 (PS3UPDAT.PUP) sur le site de "
                 "PlayStation, puis copie-le dans le dossier.",
                 "https://www.playstation.com/en-us/support/hardware/ps3/system-software/")),
+    System("xbox360", "Xbox 360",
+           (Engine("appimage", "xenia", "", ("--fullscreen=true", "--discord=false", "{rom}"),
+                   source="xenia-canary/xenia-canary", suffix="xenia_canary_linux.AppImage",
+                   megabytes=20),),
+           (), ("iso", "zar"), ("xbox360", "x360", "microsoftxbox360"), None,
+           "Cet émulateur est encore expérimental : certains jeux ne marcheront pas."),
     System("psp", "PlayStation Portable",
            (Engine("core", "ppsspp"), Engine("flatpak", "org.ppsspp.PPSSPP", "",
                                              ("--fullscreen", "--escape-exit", "{rom}"), unzip=True)),
@@ -118,7 +126,7 @@ BY_ID = {s.id: s for s in SYSTEMS}
 BY_EXT = {e: s.id for s in SYSTEMS for e in s.exts}
 BY_FOLDER = {f: s.id for s in SYSTEMS for f in s.folders}
 # Marques placées devant le nom de la console : « SNK - NEO GEO ».
-MAKERS = ("snk", "sega", "nintendo", "sony", "nec", "bandai")
+MAKERS = ("snk", "sega", "nintendo", "sony", "nec", "bandai", "microsoft")
 # Romsets d'arcade : le .zip EST le jeu, on ne regarde pas dedans.
 ROMSET_SYSTEMS = {"arcade", "neogeo"}
 ALL_EXTS = {e for s in SYSTEMS for e in s.exts + s.folder_exts} | {"zip"}

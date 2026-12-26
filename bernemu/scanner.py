@@ -91,6 +91,37 @@ def _sfo_title(data: bytes) -> str:
     return ""
 
 
+# Débuts possibles de la partition de jeu d'un disque Xbox, selon la copie.
+XBOX_OFFSETS = (0, 0xFB20, 0x20600, 0x2080000, 0xFD90000, 0x18300000)
+# Paquets Xbox 360 jouables : jeu installé, à la demande, démo, Arcade.
+XBOX_GAMES = {0x4000, 0x7000, 0x80000, 0xD0000}
+
+
+def _xbox_disc(path: Path) -> str | None:
+    """« xbox360 » ou « xbox » (la première, que Xenia ne lit pas)."""
+    for offset in XBOX_OFFSETS:
+        head = _read(path, offset + 32 * 2048, 28)
+        if head[:20] == b"MICROSOFT*XBOX*MEDIA" and len(head) == 28:
+            sector, size = struct.unpack_from("<II", head, 20)
+            names = _read(path, offset + sector * 2048, min(size, 1 << 20)).lower()
+            return "xbox360" if b"default.xex" in names else "xbox"
+    return None
+
+
+def xbox_package_title(path: Path) -> str | None:
+    """Titre d'un jeu Xbox 360 numérique, un fichier sans extension."""
+    if _read(path, 0, 4) not in (b"LIVE", b"PIRS", b"CON "):
+        return None
+    head = _read(path, 0, 0x1791)
+    if len(head) < 0x1791 or int.from_bytes(head[0x344:0x348], "big") not in XBOX_GAMES:
+        return None
+    for start in (0x411, 0x1691):       # nom du contenu, puis nom du jeu
+        text = head[start:start + 0x100].decode("utf-16-be", "replace").split("\0")[0].strip()
+        if text:
+            return text
+    return path.name
+
+
 def _disc_system(path: Path) -> str | None:
     """Lit l'identifiant d'une image disque : secteur 1 (PS3) ou 16 (PS1, PSP)."""
     if _read(path, 2048, 12) == b"PlayStation3":
@@ -169,6 +200,8 @@ def identify(path: Path, root: Path) -> str | None:
         return found
     if ext in ("md", "bin") and _is_genesis(_read(path, 0, 0x110)):
         return "genesis"
+    if ext == "iso" and (xbox := _xbox_disc(path)):
+        return xbox if xbox in BY_ID else None
     if ext in ("iso", "cue", "bin"):
         disc = _disc_system(path)
         if disc and ext != "bin":
@@ -190,8 +223,20 @@ def scan(root: str | os.PathLike) -> ScanResult:
             result.games.append((base, title, "ps3"))
             dirs.clear()
             continue
-        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        xex = next((n for n in names if n.lower() == "default.xex"), None)
+        if xex:                 # jeu Xbox 360 extrait
+            result.games.append((os.path.join(base, xex), Path(base).name, "xbox360"))
+            dirs.clear()
+            continue
+        # « ABCD.data » contient les morceaux du paquet Xbox 360 « ABCD ».
+        dirs[:] = sorted(d for d in dirs if not d.startswith(".")
+                         and not (d.endswith(".data") and d[:-5] in names))
         for name in sorted(names):
+            if "." not in name:
+                title = xbox_package_title(Path(base) / name)
+                if title:
+                    result.games.append((os.path.join(base, name), title, "xbox360"))
+                continue
             ext = Path(name).suffix.lower().lstrip(".")
             if not name.startswith(".") and ext in ALL_EXTS:
                 files.append(Path(base) / name)

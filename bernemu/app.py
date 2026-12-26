@@ -99,7 +99,9 @@ class Backend(QObject):
             return "les dépôts de MX Linux"
         if engines.flatpak_for(system):
             return "Flathub, un catalogue d'applications Linux (300 Mo ou plus)"
-        return "la page officielle de ses développeurs (environ 85 Mo)"
+        image = engines.appimage_for(system)
+        size = f" (environ {image.megabytes} Mo)" if image else ""
+        return "la page officielle de ses développeurs" + size
 
     @Property("QVariantList", notify=changed)
     def games(self):

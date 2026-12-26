@@ -232,6 +232,51 @@ def test_ps3_scan(tmp_path):
                      ("disque (USA).iso", "disque", "ps3"), ("chiffre.iso", "chiffre", "ps3")}
 
 
+def xiso(name, offset=0):
+    disc = bytearray(offset + 40 * 2048)
+    disc[offset + 0x10000:offset + 0x1001c] = b"MICROSOFT*XBOX*MEDIA" + struct.pack("<II", 33, 2048)
+    disc[offset + 33 * 2048 + 14:offset + 33 * 2048 + 14 + len(name)] = name
+    return bytes(disc)
+
+
+def package(kind, title):
+    data = bytearray(0x2000)
+    data[:4], data[0x344:0x348] = b"LIVE", kind.to_bytes(4, "big")
+    data[0x411:0x411 + 2 * len(title)] = title.encode("utf-16-be")
+    return bytes(data)
+
+
+def test_xbox360(pc, monkeypatch):
+    root, _ = pc
+    put(root, "jeux/disque (USA).iso", xiso(b"Default.xex"))
+    put(root, "jeux/xgd3.iso", xiso(b"default.xex", 0x2080000))
+    put(root, "jeux/Xbox 360/ancien.iso", xiso(b"default.xbe"))
+    put(root, "jeux/Extrait/default.xex")
+    put(root, "jeux/Extrait/media/video.iso")
+    put(root, "jeux/GOD/00007000/ABCD", package(0x7000, "Mon jeu"))
+    put(root, "jeux/GOD/00007000/ABCD.data/Data0000", package(0x7000, "morceau"))
+    put(root, "jeux/GOD/000B0000/MAJ", package(0xB0000, "Mise à jour"))
+    put(root, "jeux/LISEZMOI")
+    result = scan(root / "jeux")
+    assert {(t, s) for _, t, s in result.games} == {
+        (t, "xbox360") for t in ("disque", "xgd3", "Extrait", "Mon jeu")}
+    assert [os.path.basename(u) for u in result.unknown] == ["ancien.iso"]
+    assert name_system("Microsoft - Xbox 360") == "xbox360"
+
+    monkeypatch.setattr(engines, "APPS", root / "apps")
+    monkeypatch.setattr(engines, "RPCS3", root / "rpcs3")
+    x360 = BY_ID["xbox360"]
+    app = put(root, "apps/xenia.AppImage")
+    assert engines.install_command(x360, set())[-3:] == [
+        "xenia-canary/xenia-canary", "xenia_canary_linux.AppImage", str(app)]
+    app.chmod(0o755)
+    assert not engines.missing_bios(x360, engines.ready_engine(x360))
+    game = str(root / "jeux/Extrait/default.xex")
+    assert engines.launch_command(x360, game) == [
+        str(app), "--fullscreen=true", "--discord=false", game]
+    assert not (root / "rpcs3").exists()
+
+
 def test_ps3_launch(pc, monkeypatch):
     root, _ = pc
     monkeypatch.setattr(engines, "APPS", root / "apps")

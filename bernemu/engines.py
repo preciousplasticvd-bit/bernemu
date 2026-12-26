@@ -321,8 +321,10 @@ def launch_command(system: System, rom: str) -> list[str]:
                 "-L", str(core_path(engine)), str(path)]
     if engine.kind == "appimage":
         program = str(appimage_path(engine))
-        gamepads.write_rpcs3_pad(gamepads.connected(), RPCS3 / "input_configs/global/Default.yml")
-        prepare_rpcs3(program)
+        if engine.target == "rpcs3":
+            gamepads.write_rpcs3_pad(gamepads.connected(),
+                                     RPCS3 / "input_configs/global/Default.yml")
+            prepare_rpcs3(program)
         return [program, *(a.format(rom=path) for a in engine.args)]
     if engine.unzip:
         path = unzipped(system, path)
