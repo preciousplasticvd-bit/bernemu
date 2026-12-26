@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sysconfig
+import zipfile
 from pathlib import Path
 
 from . import gamepads
@@ -14,6 +15,7 @@ from .systems import ROMSET_SYSTEMS, SYSTEMS, Engine, System
 HOME = Path.home()
 DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "bernemu"
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "bernemu"
+CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "bernemu"
 BIOS_DIR = DATA / "bios"
 DEFAULT_CFG = Path("/etc/retroarch.cfg")
 
@@ -120,6 +122,30 @@ def write_retroarch_config() -> Path:
     return cfg
 
 
+def unzipped(system: System, path: Path) -> Path:
+    """Extrait le jeu d'un .zip dans le cache, qui ne garde qu'un jeu à la fois."""
+    if path.suffix.lower() != ".zip":
+        return path
+    folder = CACHE / "jeu"
+    try:
+        with zipfile.ZipFile(path) as z:
+            info = next((i for i in z.infolist()
+                         if Path(i.filename).suffix.lower().lstrip(".") in system.exts), None)
+            if not info:
+                raise LaunchError("Ce .zip ne contient aucun jeu reconnu.")
+            target = folder / Path(info.filename).name
+            if target.exists() and target.stat().st_size == info.file_size:
+                return target
+            folder.mkdir(parents=True, exist_ok=True)
+            for old in folder.iterdir():
+                old.unlink()
+            with z.open(info) as src, open(target, "wb") as dst:
+                shutil.copyfileobj(src, dst)
+            return target
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError) as e:
+        raise LaunchError(f"Impossible d'ouvrir ce .zip : {e}") from e
+
+
 def launch_command(system: System, rom: str) -> list[str]:
     path = Path(rom)
     if not path.exists():
@@ -132,6 +158,8 @@ def launch_command(system: System, rom: str) -> list[str]:
     if engine.kind == "core":
         return [program_path("retroarch"), "--config", str(write_retroarch_config()),
                 "-L", str(core_path(engine)), str(path)]
+    if engine.unzip:
+        path = unzipped(system, path)
     values = {"rom": str(path), "dir": str(path.parent),
               "parent": str(path.parent.parent), "stem": path.stem}
     pads = []

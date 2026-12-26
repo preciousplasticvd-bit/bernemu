@@ -15,6 +15,7 @@ class Engine:
     target: str                   # nom du .so (sans _libretro.so) ou exécutable
     package: str = ""             # paquet Debian ; vide = non fourni par Debian
     args: tuple[str, ...] = ()    # pour un programme : {rom}, {dir}, {parent}, {stem}
+    unzip: bool = False           # le programme ne sait pas ouvrir un .zip
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,7 @@ SYSTEMS: tuple[System, ...] = (
     System("n64", "Nintendo 64",
            (Engine("core", "mupen64plus_next"), Engine("core", "parallel_n64"),
             Engine("program", "mupen64plus", "mupen64plus-ui-console",
-                   ("--fullscreen", "{rom}"))),
+                   ("--fullscreen", "{rom}"), unzip=True)),
            ("n64", "z64", "v64"), ("bin",), ("n64", "nintendo64")),
     System("psx", "PlayStation 1",
            (Engine("core", "mednafen_psx", "libretro-beetle-psx"),

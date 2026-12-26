@@ -100,6 +100,7 @@ def pc(tmp_path, monkeypatch):
     """Faux PC : dossiers temporaires et moteurs contrôlés."""
     monkeypatch.setattr(engines, "DATA", tmp_path / "data")
     monkeypatch.setattr(engines, "CONFIG", tmp_path / "config")
+    monkeypatch.setattr(engines, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(engines, "BIOS_DIR", tmp_path / "data/bios")
     monkeypatch.setattr(engines, "CORE_DIRS", [tmp_path / "cores"])
     bins = set()
@@ -134,6 +135,24 @@ def test_bios_and_program(pc):
     bins.add("mame")
     assert engines.launch_command(BY_ID["arcade"], str(put(root, "roms/pacman.zip"))) == [
         "/usr/games/mame", "-rompath", f"{root / 'roms'};{root}", "-skip_gameinfo", "pacman"]
+
+
+def test_zip_extracted_for_n64(pc):
+    root, bins = pc
+    bins.add("mupen64plus")
+    n64 = BY_ID["n64"]
+    for name in ("un", "deux"):
+        with zipfile.ZipFile(root / f"{name}.zip", "w") as z:
+            z.writestr("lisez.txt", "x")
+            z.writestr(f"dossier/{name}.z64", name)
+        rom = engines.Path(engines.launch_command(n64, str(root / f"{name}.zip"))[-1])
+        assert rom.read_text() == name
+    assert [p.name for p in rom.parent.iterdir()] == ["deux.z64"]
+    put(root, "faux.zip")
+    with pytest.raises(engines.LaunchError, match="zip"):
+        engines.launch_command(n64, str(root / "faux.zip"))
+    plain = put(root, "a.z64")
+    assert engines.launch_command(n64, str(plain))[-1] == str(plain)
 
 
 def test_packages():
