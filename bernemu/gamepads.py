@@ -99,6 +99,12 @@ def _parse(control: str):
     return ("hat", int(m[1]), int(m[2])) if m else None
 
 
+def player_one(pads: list[Pad]) -> Pad | None:
+    """Manette du joueur 1 : une manette connue, de préférence avec un stick."""
+    known = [p for p in pads if layout(p)]
+    return next((p for p in known if "leftx" in layout(p)), known[0] if known else None)
+
+
 # --- mednafen ---------------------------------------------------------------
 # Touche de la manette PC Engine -> (position SDL, touche de clavier d'origine).
 PCE_KEYS = {
@@ -128,7 +134,7 @@ def _mednafen_control(pad: Pad, control: str) -> str | None:
 
 def mednafen_args(pads: list[Pad], config: Path) -> list[str]:
     """Options donnant la première manette au joueur 1, en gardant le clavier."""
-    pad = next((p for p in pads if layout(p)), None)
+    pad = player_one(pads)
     if not pad:
         return []
     try:
@@ -170,7 +176,7 @@ def _mupen_pair(low: str, high: str) -> str | None:
 
 def mupen_args(pads: list[Pad]) -> list[str]:
     """Réglage manuel du joueur 1 pour la Nintendo 64."""
-    pad = next((p for p in pads if layout(p)), None)
+    pad = player_one(pads)
     if not pad:
         return []
     l = layout(pad)
@@ -205,3 +211,59 @@ def mupen_args(pads: list[Pad]) -> list[str]:
         if value:
             args += ["--set", f"Input-SDL-Control1[{name}]={value}"]
     return args
+
+
+# --- pcsxr ------------------------------------------------------------------
+PCSXR_MARK = "# Créé par BernEMU"
+# Touche PS1 -> (position SDL, touche de clavier d'origine, code X11).
+PSX_KEYS = {
+    "Select": ("back", 0x63), "Start": ("start", 0x76), "L3": ("leftstick", 0),
+    "R3": ("rightstick", 0), "Analog": ("guide", 0x62),
+    "Up": ("dpup", 0xff52), "Right": ("dpright", 0xff53),
+    "Down": ("dpdown", 0xff54), "Left": ("dpleft", 0xff51),
+    "L2": ("lefttrigger", 0x65), "R2": ("righttrigger", 0x74),
+    "L1": ("leftshoulder", 0x77), "R1": ("rightshoulder", 0x72),
+    "Triangle": ("y", 0x64), "Circle": ("b", 0x78), "Cross": ("a", 0x7a), "Square": ("x", 0x73),
+}
+
+
+def _pcsxr_control(control: str) -> str:
+    """« type,valeur » : 1 = axe (±(n+1)), 2 = croix, 3 = bouton, 0 = rien."""
+    parsed = _parse(control)
+    if not parsed:
+        return "0,0"
+    kind, n, detail = parsed
+    if kind == "button":
+        return f"3,{n}"
+    if kind == "axis":
+        return f"1,{-(n + 1) if detail == '-' else n + 1}"
+    return f"2,{n << 8 | detail}"
+
+
+def write_pcsxr_pad(pads: list[Pad], config: Path) -> None:
+    """Règle la manette PS1, sauf si l'utilisateur l'a déjà fait dans pcsxr."""
+    pad = player_one(pads)
+    if not pad:
+        return
+    try:
+        if not config.read_text(errors="replace").startswith(PCSXR_MARK):
+            return
+    except OSError:
+        pass
+    l = layout(pad)
+    stick = "leftx" in l and "lefty" in l
+    lines = [PCSXR_MARK + " ; supprime cette ligne pour garder tes propres réglages.",
+             "[CONFIG]", "Threaded=1", "HideCursor=1", "[PAD1]",
+             f"DevNum={pads.index(pad)}", f"Type={7 if stick else 4}"]      # 7 : DualShock
+    lines += [f"{key}={keysym},{_pcsxr_control(l.get(position, ''))}"
+              for key, (position, keysym) in PSX_KEYS.items()]
+    for side in ("left", "right"):
+        for axis in "xy":
+            control = l.get(side + axis, "").lstrip("+-")
+            for sign, letter in (("+", "P"), ("-", "M")):
+                lines.append(f"{side.title()}Analog{axis.upper()}{letter}=0,"
+                             + _pcsxr_control(sign + control if control else ""))
+    # Pas de deuxième joueur : la même manette ne doit pas jouer les deux.
+    lines += ["[PAD2]", "DevNum=-1"]
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("\n".join(lines) + "\n")

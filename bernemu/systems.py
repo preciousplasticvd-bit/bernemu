@@ -1,7 +1,8 @@
 """Catalogue des consoles : extensions, noms de dossiers et moteurs d'émulation.
 
 Un « moteur » est soit un cœur RetroArch (kind="core"), soit un programme
-autonome (kind="program"). Tous viennent des dépôts Debian/MX, signés par APT.
+autonome (kind="program"), tous deux fournis par les dépôts Debian/MX, soit une
+application Flathub (kind="flatpak"), pour ce que Debian ne fournit pas.
 Les moteurs sont listés par ordre de préférence.
 """
 from __future__ import annotations
@@ -11,8 +12,8 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Engine:
-    kind: str                     # "core" ou "program"
-    target: str                   # nom du .so (sans _libretro.so) ou exécutable
+    kind: str                     # "core", "program" ou "flatpak"
+    target: str                   # nom du .so (sans _libretro.so), exécutable ou identifiant Flathub
     package: str = ""             # paquet Debian ; vide = non fourni par Debian
     args: tuple[str, ...] = ()    # pour un programme : {rom}, {dir}, {parent}, {stem}
     unzip: bool = False           # le programme ne sait pas ouvrir un .zip
@@ -85,7 +86,8 @@ SYSTEMS: tuple[System, ...] = (
            Bios(("scph5500.bin", "scph5501.bin", "scph5502.bin"),
                 "Copie le BIOS de ta console (scph5501.bin pour l'Amérique du Nord).")),
     System("psp", "PlayStation Portable",
-           (Engine("core", "ppsspp"), Engine("program", "PPSSPPSDL", "ppsspp", ("{rom}",))),
+           (Engine("core", "ppsspp"), Engine("flatpak", "org.ppsspp.PPSSPP", "",
+                                             ("--fullscreen", "--escape-exit", "{rom}"), unzip=True)),
            ("cso",), ("iso", "pbp", "chd"), ("psp", "playstationportable", "sonypsp")),
     System("dreamcast", "Sega Dreamcast",
            (Engine("core", "flycast"), Engine("program", "flycast", "flycast", ("{rom}",))),

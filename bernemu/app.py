@@ -84,12 +84,14 @@ class Backend(QObject):
                 state = "bios"
             elif engine:
                 state = "ready"
-            elif engines.packages_for(s, self._available):
+            elif engines.packages_for(s, self._available) or engines.flatpak_for(s):
                 state = "install"
             else:
                 state = "none"
             note = s.bios.note if state == "bios" else s.note
             out.append({"id": s.id, "name": s.name, "state": state, "note": note,
+                        "source": "les dépôts de MX Linux" if engines.packages_for(s, self._available)
+                        else "Flathub, un catalogue d'applications Linux (300 Mo ou plus)",
                         "count": counts.get(s.id, 0)})
         return out
 
@@ -199,8 +201,8 @@ class Backend(QObject):
             self.message.emit("Installation annulée", "Le mot de passe n'a pas été confirmé.")
         else:
             self.message.emit("L'installation a échoué",
-                              "Ouvre MX Updater pour mettre à jour la liste des paquets, "
-                              "puis réessaie.\n\n" + output[-600:])
+                              "Vérifie ta connexion Internet et ouvre MX Updater pour mettre à jour "
+                              "la liste des paquets, puis réessaie.\n\n" + output[-600:])
 
     @Slot(int)
     def play(self, game_id: int):

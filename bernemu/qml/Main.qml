@@ -167,7 +167,7 @@ ApplicationWindow {
                                 if (!win.current) return ""
                                 const n = win.current.note ? "\n" + win.current.note : ""
                                 switch (win.current.state) {
-                                case "install": return "Il manque le moteur qui imite cette console. BernEMU peut l'installer depuis les dépôts de MX Linux." + n
+                                case "install": return "Il manque le moteur qui imite cette console. BernEMU peut l'installer depuis " + win.current.source + "." + n
                                 case "bios": return "Cette console a besoin de son BIOS. " + win.current.note
                                 case "none": return "Aucun moteur pour cette console dans les dépôts de ce PC. Elle viendra dans une prochaine version." + n
                                 }

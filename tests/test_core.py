@@ -187,6 +187,27 @@ def test_pcsxr(pc, monkeypatch):
         engines.launch_command(psx, str(m3u))
 
 
+def test_psp_flatpak(pc, monkeypatch):
+    root, bins = pc
+    monkeypatch.setattr(engines, "FLATPAK_DIRS", [root / "apps"])
+    psp = BY_ID["psp"]
+    assert engines.flatpak_for(psp) == ""
+    with pytest.raises(engines.LaunchError):
+        engines.install_command(psp, set())
+    bins.add("flatpak")
+    assert engines.install_command(psp, set())[-1] == "org.ppsspp.PPSSPP"
+    assert engines.ready_engine(psp) is None
+    (root / "apps/org.ppsspp.PPSSPP").mkdir(parents=True)
+    iso = put(root, "psp/jeu.iso")
+    assert engines.launch_command(psp, str(iso)) == [
+        "/usr/games/flatpak", "run", f"--filesystem={root / 'psp'}:ro", "org.ppsspp.PPSSPP",
+        "--fullscreen", "--escape-exit", str(iso)]
+    with zipfile.ZipFile(root / "psp/zip.zip", "w") as z:
+        z.writestr("zip.iso", "x")
+    assert found(root / "psp")[0] == {"jeu.iso": "psp", "zip.zip": "psp"}
+    assert engines.launch_command(psp, str(root / "psp/zip.zip"))[-1].endswith("cache/jeu/zip.iso")
+
+
 def test_packages():
     pce = BY_ID["pce"]
     assert engines.packages_for(pce, {"retroarch", "mednafen"}) == ["mednafen"]
@@ -237,6 +258,19 @@ def test_gamepads(tmp_path):
     args = gamepads.mupen_args([xbox])
     assert "Input-SDL-Control1[DPad U]=hat(0 Up)" in args
     assert "Input-SDL-Control1[C Button L]=axis(3-)" in args
+    # Deux manettes branchées : celle qui a des sticks est au joueur 1.
+    assert gamepads.player_one([snes, xbox]) is xbox
+    cfg = tmp_path / "p/dfinput.cfg"
+    gamepads.write_pcsxr_pad([snes, xbox], cfg)
+    text = cfg.read_text()
+    for line in ("DevNum=1", "Type=7", "Start=118,3,7", "Cross=122,3,0", "Up=65362,2,1",
+                 "L2=101,1,3", "LeftAnalogXM=0,1,-1", "RightAnalogYP=0,1,5"):
+        assert line in text.splitlines()
+    gamepads.write_pcsxr_pad([snes], cfg)
+    assert "Type=4" in cfg.read_text() and "Up=65362,1,-2" in cfg.read_text()
+    cfg.write_text("[CONFIG]\n")
+    gamepads.write_pcsxr_pad([snes], cfg)
+    assert cfg.read_text() == "[CONFIG]\n"
     unknown = gamepads.Pad("?", 3, 0xfffe, 0xfffe, 3, 0, (0, 1), 4)
     assert gamepads.mednafen_args([unknown], absent) == gamepads.mupen_args([unknown]) == []
     assert gamepads.connected(tmp_path / "absent") == []

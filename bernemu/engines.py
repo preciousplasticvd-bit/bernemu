@@ -20,6 +20,9 @@ CACHE = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache") / "bernemu"
 BIOS_DIR = DATA / "bios"
 DEFAULT_CFG = Path("/etc/retroarch.cfg")
 
+FLATPAK_DIRS = [HOME / ".local/share/flatpak/app", Path("/var/lib/flatpak/app")]
+FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+
 CORE_DIRS = [
     Path("/usr/lib") / (sysconfig.get_config_var("MULTIARCH") or "x86_64-linux-gnu") / "libretro",
     Path("/usr/lib/libretro"),
@@ -47,6 +50,9 @@ def program_path(name: str) -> str | None:
 def is_ready(engine: Engine) -> bool:
     if engine.kind == "core":
         return bool(core_path(engine) and program_path("retroarch"))
+    if engine.kind == "flatpak":
+        return bool(program_path("flatpak")
+                    and any((d / engine.target).is_dir() for d in FLATPAK_DIRS))
     return all(program_path(n) for n in (engine.target, *(h for h, _ in engine.helpers)))
 
 
@@ -84,8 +90,21 @@ def packages_for(system: System, available: set[str]) -> list[str]:
     return []
 
 
+def flatpak_for(system: System) -> str:
+    """Application Flathub à installer si les dépôts n'ont rien pour cette console."""
+    if not program_path("flatpak"):
+        return ""
+    return next((e.target for e in system.engines if e.kind == "flatpak"), "")
+
+
 def install_command(system: System, available: set[str]) -> list[str]:
     packages = packages_for(system, available)
+    app = flatpak_for(system)
+    if not packages and app:
+        # Installation dans le compte de l'utilisateur : aucun mot de passe.
+        return ["sh", "-c", 'flatpak remote-add --user --if-not-exists flathub "$1" && '
+                'exec flatpak install --user -y --noninteractive flathub "$2"',
+                "sh", FLATHUB, app]
     if not packages:
         raise LaunchError(f"Aucun moteur pour {system.name} dans les dépôts de ce PC.")
     return ["pkexec", "apt-get", "install", "-y", *packages]
@@ -156,7 +175,7 @@ def unzipped(system: System, path: Path) -> Path:
     try:
         with zipfile.ZipFile(path) as z:
             info = next((i for i in z.infolist()
-                         if Path(i.filename).suffix.lower().lstrip(".") in system.exts), None)
+                         if Path(i.filename).suffix.lower().lstrip(".") in system.exts + system.folder_exts), None)
             if not info:
                 raise LaunchError("Ce .zip ne contient aucun jeu reconnu.")
             name = Path(info.filename).name
@@ -256,9 +275,14 @@ def launch_command(system: System, rom: str) -> list[str]:
         pads = gamepads.mupen_args(gamepads.connected())
     elif engine.target == "pcsxr":
         prepare_pcsxr()
+        gamepads.write_pcsxr_pad(gamepads.connected(), HOME / ".pcsxr/plugins/dfinput.cfg")
         path = disc_image(path)
     values = {"rom": str(path), "dir": str(path.parent),
               "parent": str(path.parent.parent), "stem": path.stem}
+    if engine.kind == "flatpak":
+        # Le bac à sable ne voit que le dossier du jeu, en lecture seule.
+        return [program_path("flatpak"), "run", f"--filesystem={path.parent}:ro",
+                engine.target, *(a.format(**values) for a in engine.args)]
     return [program_path(engine.target), *pads, *(a.format(**values) for a in engine.args)]
 
 

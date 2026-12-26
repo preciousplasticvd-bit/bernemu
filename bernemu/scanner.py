@@ -109,6 +109,14 @@ def _zip_system(path: Path) -> str | None:
     return None
 
 
+def _zip_holds(path: Path, exts: tuple[str, ...]) -> bool:
+    try:
+        with zipfile.ZipFile(path) as z:
+            return any(Path(n).suffix.lower().lstrip(".") in exts for n in z.namelist())
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
 def _holds_archives(path: Path) -> bool:
     """Vrai pour une collection : un .zip qui contient d'autres archives."""
     try:
@@ -127,7 +135,10 @@ def identify(path: Path, root: Path) -> str | None:
         if by_folder in ROMSET_SYSTEMS:
             return None if _holds_archives(path) else by_folder
         # Un cœur RetroArch ouvre lui-même les .zip de cartouches.
-        return _zip_system(path)
+        found = _zip_system(path)
+        if not found and by_folder and any(e.unzip for e in BY_ID[by_folder].engines):
+            found = by_folder if _zip_holds(path, BY_ID[by_folder].folder_exts) else None
+        return found
     if ext in ("md", "bin") and _is_genesis(_read(path, 0, 0x110)):
         return "genesis"
     if ext in ("iso", "cue", "bin"):
