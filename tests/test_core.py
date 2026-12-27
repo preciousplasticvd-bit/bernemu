@@ -297,7 +297,7 @@ def test_ps3_launch(pc, monkeypatch):
     ps3 = BY_ID["ps3"]
     app = root / "apps/rpcs3.AppImage"
     assert engines.install_command(ps3, set())[-3:] == [
-        "RPCS3/rpcs3-binaries-linux", "_linux64.AppImage", str(app)]
+        "RPCS3/rpcs3-binaries-linux", "*_linux64.AppImage", str(app)]
     iso = put(root, "ps3/jeu.iso")
     # Faux RPCS3 : installe le logiciel système seulement si le fichier est bon.
     put(root, "apps/rpcs3.AppImage", f"""#!/bin/sh
@@ -324,6 +324,38 @@ exit 0
     assert (root / "log").read_text().count("--installfw") == 2
 
 
+def test_dreamcast(pc, monkeypatch):
+    root, _ = pc
+    monkeypatch.setattr(engines, "APPS", root / "apps")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(root / "config"))
+    gdi = b'2\r\n1 0 4 2352 "piste 01.bin" 0\r\n2 450 0 2352 piste02.raw 0\r\n'
+    put(root, "dc/Jeu/jeu.gdi", gdi)
+    put(root, "dc/Jeu/piste 01.bin"); put(root, "dc/Jeu/piste02.raw")
+    disc = put(root, "dc/Dreamcast/d1.chd")
+    m3u = put(root, "dc/Dreamcast/Deux.m3u", b"d1.chd\n")
+    archive = root / "dc/zip.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("X/x.gdi", gdi); z.writestr("X/piste 01.bin", "un"); z.writestr("X/piste02.raw", "deux")
+    games, unknown = found(root / "dc")
+    assert games == {"jeu.gdi": "dreamcast", "Deux.m3u": "dreamcast", "zip.zip": "dreamcast"}
+    assert unknown == []
+
+    dc = BY_ID["dreamcast"]
+    app = put(root, "apps/flycast.AppImage")
+    assert engines.install_command(dc, set())[-3:] == [
+        "flyinghead/flycast", "flycast-x86_64-*.AppImage", str(app)]
+    app.chmod(0o755)
+    assert engines.launch_command(dc, str(m3u)) == [
+        str(app), "-config", "window:fullscreen=yes", str(disc)]
+    out = engines.launch_command(dc, str(archive))[-1]
+    assert out.endswith("/x.gdi") and open(out.replace("x.gdi", "piste02.raw")).read() == "deux"
+    keys = root / "config/flycast/mappings/SDL_Clavier.cfg"
+    assert "41:btn_escape" in keys.read_text()
+    keys.write_text("perso")
+    engines.launch_command(dc, str(disc))
+    assert keys.read_text() == "perso"
+
+
 def test_fetch(tmp_path):
     repo, data = "RPCS3/rpcs3-binaries-linux", b"programme"
     base = f"https://github.com/{repo}/releases/download/b1/"
@@ -331,7 +363,7 @@ def test_fetch(tmp_path):
              "digest": "sha256:" + hashlib.sha256(data).hexdigest(),
              "browser_download_url": base + "rpcs3_linux64.AppImage"}
     other = dict(asset, name="rpcs3_linux64.AppImage.zsync")
-    url, size, digest = fetch.pick({"assets": [other, asset]}, repo, "_linux64.AppImage")
+    url, size, digest = fetch.pick({"assets": [other, asset]}, repo, "*_linux64.AppImage")
     target = tmp_path / "apps/rpcs3.AppImage"
     for wrong in (b"programmE", b"prog", data * 2):
         with pytest.raises(fetch.FetchError):
@@ -341,7 +373,7 @@ def test_fetch(tmp_path):
     assert target.read_bytes() == data and os.access(target, os.X_OK)
     for bad in ({"digest": None}, {"browser_download_url": "https://exemple.org/x"}, {"name": "x"}):
         with pytest.raises(fetch.FetchError):
-            fetch.pick({"assets": [dict(asset, **bad)]}, repo, "_linux64.AppImage")
+            fetch.pick({"assets": [dict(asset, **bad)]}, repo, "*_linux64.AppImage")
 
 
 def test_rpcs3_pad(tmp_path):

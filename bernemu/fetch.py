@@ -1,6 +1,6 @@
 """Télécharge un émulateur publié en AppImage par ses propres développeurs.
 
-Lancé à part par BernEMU : python3 fetch.py <dépôt GitHub> <fin du nom> <destination>
+Lancé à part par BernEMU : python3 fetch.py <dépôt GitHub> <motif du nom> <destination>
 Le fichier n'est rendu utilisable que si sa taille et son empreinte SHA-256
 correspondent à celles que GitHub annonce pour ce dépôt.
 """
@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 import urllib.request
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 HEADERS = {"User-Agent": "BernEMU", "Accept": "application/vnd.github+json"}
@@ -22,10 +23,10 @@ class FetchError(Exception):
     """Problème à montrer tel quel à l'utilisateur."""
 
 
-def pick(release: dict, repo: str, suffix: str) -> tuple[str, int, str]:
+def pick(release: dict, repo: str, pattern: str) -> tuple[str, int, str]:
     """Adresse, taille et empreinte du fichier à prendre dans une publication."""
     for asset in release.get("assets", []):
-        if not asset.get("name", "").endswith(suffix):
+        if not fnmatchcase(asset.get("name", ""), pattern):
             continue
         url, digest = asset.get("browser_download_url", ""), asset.get("digest") or ""
         if not url.startswith(f"https://github.com/{repo}/releases/download/"):
@@ -60,12 +61,12 @@ def download(url: str, size: int, sha256: str, target: Path, opener=urllib.reque
         part.unlink(missing_ok=True)
 
 
-def main(repo: str, suffix: str, target: str) -> int:
+def main(repo: str, pattern: str, target: str) -> int:
     try:
         api = f"https://api.github.com/repos/{repo}/releases/latest"
         with urllib.request.urlopen(urllib.request.Request(api, headers=HEADERS), timeout=30) as r:
             release = json.load(r)
-        download(*pick(release, repo, suffix), Path(target))
+        download(*pick(release, repo, pattern), Path(target))
     except (FetchError, OSError, ValueError, KeyError) as e:
         print(e)
         return 1

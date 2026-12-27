@@ -269,7 +269,7 @@ class Backend(QObject):
                               "L'émulateur a planté pendant le rendu de ce jeu. Ton pilote graphique "
                               "n'est pas forcément en cause : essaie un autre jeu pour comparer.\n\n"
                               + self._log[-600:])
-        elif code != 0 or status == QProcess.CrashExit:
+        elif code != 0 or status == QProcess.CrashExit or "Flycast has stopped:" in self._log:
             self.message.emit("Le jeu s'est arrêté avec une erreur",
                               self._log[-600:] or "L'émulateur n'a pas pu démarrer.")
 

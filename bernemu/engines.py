@@ -122,7 +122,7 @@ def install_command(system: System, available: set[str]) -> list[str]:
     image = appimage_for(system)
     if not packages and image:
         return [sys.executable, str(Path(__file__).with_name("fetch.py")),
-                image.source, image.suffix, str(appimage_path(image))]
+                image.source, image.pattern, str(appimage_path(image))]
     if not packages:
         raise LaunchError(f"Aucun moteur pour {system.name} dans les dépôts de ce PC.")
     return ["pkexec", "apt-get", "install", "-y", *packages]
@@ -210,22 +210,34 @@ def unzipped(system: System, path: Path) -> Path:
             if not info:
                 raise LaunchError("Ce .zip ne contient aucun jeu reconnu.")
             name = Path(info.filename).name
+            if name.lower().endswith((".gdi", ".cue")):     # le disque a plusieurs fichiers
+                folder_in = Path(info.filename).parent
+                parts = [i for i in z.infolist()
+                         if not i.is_dir() and Path(i.filename).parent == folder_in]
+            else:
+                parts = [info]
 
             def build(folder: Path):
-                with z.open(info) as src, open(folder / name, "wb") as dst:
-                    shutil.copyfileobj(src, dst)
-            return _cached(path, info.file_size, build) / name
+                for part in parts:
+                    with z.open(part) as src, open(folder / Path(part.filename).name, "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            return _cached(path, sum(p.file_size for p in parts), build) / name
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError) as e:
         raise LaunchError(f"Impossible d'ouvrir ce .zip : {e}") from e
 
 
-def disc_image(path: Path) -> Path:
-    """Image lisible par pcsxr : premier disque d'un .m3u, et .chd converti en .cue."""
+def first_disc(path: Path) -> Path:
     if path.suffix.lower() == ".m3u":
         discs = m3u_files(path)
         if not discs or not discs[0].exists():
             raise LaunchError(f"Le disque indiqué dans {path.name} est introuvable.")
         path = discs[0]
+    return path
+
+
+def disc_image(path: Path) -> Path:
+    """Image lisible par pcsxr : premier disque d'un .m3u, et .chd converti en .cue."""
+    path = first_disc(path)
     if path.suffix.lower() != ".chd":
         return path
 
@@ -307,6 +319,28 @@ def prepare_rpcs3(program: str) -> None:
                           "Télécharge de nouveau PS3UPDAT.PUP, il est peut-être incomplet.")
 
 
+# Clavier de Flycast : ses touches d'origine (codes USB), et Échap pour quitter.
+FLYCAST_KEYS = {
+    27: "btn_a", 6: "btn_b", 22: "btn_x", 7: "btn_y", 40: "btn_start",
+    82: "btn_dpad1_up", 81: "btn_dpad1_down", 80: "btn_dpad1_left", 79: "btn_dpad1_right",
+    12: "btn_analog_up", 14: "btn_analog_down", 13: "btn_analog_left", 15: "btn_analog_right",
+    9: "btn_trigger_left", 25: "btn_trigger_right", 4: "btn_d",
+    43: "btn_menu", 44: "btn_fforward", 69: "btn_screenshot", 41: "btn_escape",
+}
+
+
+def prepare_flycast() -> None:
+    """Ajoute Échap au clavier de Flycast. Des réglages existants sont gardés."""
+    folder = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "flycast/mappings"
+    folder.mkdir(parents=True, exist_ok=True)
+    binds = "".join(f"bind{i} = {code}:{key}\n" for i, (code, key) in enumerate(FLYCAST_KEYS.items()))
+    # Le nom du fichier suit la langue du bureau.
+    for name in ("Keyboard", "Clavier"):
+        target = folder / f"SDL_{name}.cfg"
+        if not target.exists():
+            target.write_text(f"[digital]\n{binds}\n[emulator]\nmapping_name = {name}\nversion = 3\n")
+
+
 def launch_command(system: System, rom: str) -> list[str]:
     path = Path(rom)
     if not path.exists():
@@ -325,6 +359,9 @@ def launch_command(system: System, rom: str) -> list[str]:
             gamepads.write_rpcs3_pad(gamepads.connected(),
                                      RPCS3 / "input_configs/global/Default.yml")
             prepare_rpcs3(program)
+        elif engine.target == "flycast":
+            path = first_disc(unzipped(system, path))
+            prepare_flycast()
         return [program, *(a.format(rom=path) for a in engine.args)]
     if engine.unzip:
         path = unzipped(system, path)

@@ -146,6 +146,13 @@ def cue_files(path: Path) -> list[Path]:
     return [path.parent / n for n in re.findall(r'FILE\s+"([^"]+)"', text, re.I)]
 
 
+def gdi_files(path: Path) -> list[Path]:
+    """Pistes d'un disque Dreamcast : « 1 0 4 2352 "piste01.bin" 0 »."""
+    text = _read(path, 0, 200_000).decode("utf-8", "replace")
+    found = re.findall(r'^[ \t]*\d+[ \t]+\d+[ \t]+\d+[ \t]+\d+[ \t]+(?:"([^"]+)"|(\S+))', text, re.M)
+    return [path.parent / (quoted or plain) for quoted, plain in found]
+
+
 def m3u_files(path: Path) -> list[Path]:
     text = _read(path, 0, 200_000).decode("utf-8", "replace")
     return [path.parent / l.strip() for l in text.splitlines()
@@ -246,6 +253,8 @@ def scan(root: str | os.PathLike) -> ScanResult:
     for f in files:
         if f.suffix.lower() == ".cue":
             parts.update(cue_files(f))
+        elif f.suffix.lower() == ".gdi":
+            parts.update(gdi_files(f))
         elif f.suffix.lower() == ".m3u":
             parts.update(m3u_files(f))
 
