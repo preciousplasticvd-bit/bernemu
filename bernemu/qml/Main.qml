@@ -57,17 +57,22 @@ ApplicationWindow {
             text: info.title; color: win.ink; font.pixelSize: 20; font.bold: true
             leftPadding: 22; topPadding: 20; wrapMode: Text.Wrap
         }
-        contentItem: Text {
+        contentItem: TextEdit {
             id: infoText
-            color: win.soft; font.pixelSize: 15; wrapMode: Text.Wrap
-            textFormat: Text.PlainText
+            color: win.soft; font.pixelSize: 15; wrapMode: TextEdit.Wrap
+            textFormat: TextEdit.PlainText
+            readOnly: true; selectByMouse: true
+            selectionColor: win.accent; selectedTextColor: "#1b1d2b"
         }
         footer: Item {
             implicitHeight: 62
             Btn { id: okBtn; text: "OK"; primary: true; onClicked: info.close()
                   anchors.right: parent.right; anchors.rightMargin: 22 }
+            Btn { id: copyBtn; text: "Copier"
+                  anchors.right: okBtn.left; anchors.rightMargin: 10
+                  onClicked: { infoText.selectAll(); infoText.copy(); infoText.deselect(); text = "Copié" } }
         }
-        onOpened: okBtn.forceActiveFocus()
+        onOpened: { copyBtn.text = "Copier"; okBtn.forceActiveFocus() }
     }
     Connections {
         target: backend

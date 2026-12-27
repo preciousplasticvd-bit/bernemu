@@ -129,4 +129,4 @@ BY_FOLDER = {f: s.id for s in SYSTEMS for f in s.folders}
 MAKERS = ("snk", "sega", "nintendo", "sony", "nec", "bandai", "microsoft")
 # Romsets d'arcade : le .zip EST le jeu, on ne regarde pas dedans.
 ROMSET_SYSTEMS = {"arcade", "neogeo"}
-ALL_EXTS = {e for s in SYSTEMS for e in s.exts + s.folder_exts} | {"zip"}
+ALL_EXTS = {e for s in SYSTEMS for e in s.exts + s.folder_exts} | {"zip", "rar"}

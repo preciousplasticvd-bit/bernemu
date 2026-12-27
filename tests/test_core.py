@@ -257,10 +257,11 @@ def test_xbox360(pc, monkeypatch):
     put(root, "jeux/GOD/00007000/ABCD.data/Data0000", package(0x7000, "morceau"))
     put(root, "jeux/GOD/000B0000/MAJ", package(0xB0000, "Mise à jour"))
     put(root, "jeux/LISEZMOI")
+    put(root, "jeux/Xbox 360/archive.rar")
     result = scan(root / "jeux")
     assert {(t, s) for _, t, s in result.games} == {
         (t, "xbox360") for t in ("disque", "xgd3", "Extrait", "Mon jeu")}
-    assert [os.path.basename(u) for u in result.unknown] == ["ancien.iso"]
+    assert [os.path.basename(u) for u in result.unknown] == ["ancien.iso", "archive.rar"]
     assert name_system("Microsoft - Xbox 360") == "xbox360"
 
     monkeypatch.setattr(engines, "APPS", root / "apps")

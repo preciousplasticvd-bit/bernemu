@@ -30,3 +30,14 @@ def test_import(tmp_path):
     assert [g["title"] for g in backend.games] == ["b"]
     backend._scan.wait()
     assert app
+
+
+def test_lost_image():
+    app = QGuiApplication.instance() or QGuiApplication([])
+    backend, seen, loop = Backend(Library(":memory:")), [], QEventLoop()
+    backend.message.connect(lambda title, text: (seen.append(title), loop.quit()))
+    QTimer.singleShot(5000, loop.quit)
+    backend._start({"id": 0, "title": "Jeu"}, ["sh", "-c", "echo VulkanPresenter: ErrorDeviceLost"])
+    loop.exec()
+    assert seen == ["L'émulateur a perdu l'image"]
+    assert app

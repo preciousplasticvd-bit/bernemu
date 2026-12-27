@@ -177,7 +177,7 @@ class Backend(QObject):
         if result.unknown:
             text += (f"\n\n{len(result.unknown)} fichier(s) non reconnu(s). Range-les dans un dossier "
                      "au nom de la console, par exemple « psx » ou « mame », puis réimporte. "
-                     "Une archive qui contient d'autres archives doit d'abord être extraite.\n")
+                     "Un .rar, ou une archive qui contient d'autres archives, doit d'abord être extrait.\n")
             text += "\n".join("• " + Path(p).name for p in result.unknown[:5])
         self.message.emit("Import terminé", text)
 
@@ -257,7 +257,12 @@ class Backend(QObject):
         self._game = None
         self._set_busy("")
         self.changed.emit()
-        if code != 0 or status == QProcess.CrashExit:
+        if "ErrorDeviceLost" in self._log:
+            self.message.emit("L'émulateur a perdu l'image",
+                              "L'émulateur a planté pendant le rendu de ce jeu. Ton pilote graphique "
+                              "n'est pas forcément en cause : essaie un autre jeu pour comparer.\n\n"
+                              + self._log[-600:])
+        elif code != 0 or status == QProcess.CrashExit:
             self.message.emit("Le jeu s'est arrêté avec une erreur",
                               self._log[-600:] or "L'émulateur n'a pas pu démarrer.")
 

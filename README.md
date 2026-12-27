@@ -4,7 +4,7 @@ Installe les émulateurs, range tes ROMs et lance tes jeux, sur MX Linux 25 (bas
 
 ## Installer
 
-    sudo apt install ./bernemu_0.1.8_all.deb
+    sudo apt install ./bernemu_0.1.9_all.deb
 
 BernEMU apparaît ensuite dans le menu, section Jeux.
 
