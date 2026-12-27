@@ -38,13 +38,14 @@ class LaunchThread(QThread):
     """Prépare le jeu sans figer la fenêtre : un disque PS1 prend quelques secondes."""
     done = Signal(object)               # commande, ou texte d'erreur
 
-    def __init__(self, system, path: str, parent=None):
+    def __init__(self, system, path: str, disc: int, resume: bool, parent=None):
         super().__init__(parent)
-        self.system, self.path = system, path
+        self.system, self.path, self.disc, self.resume = system, path, disc, resume
 
     def run(self):
         try:
-            self.done.emit(engines.launch_command(self.system, self.path))
+            self.done.emit(engines.launch_command(self.system, self.path,
+                                                  self.disc, self.resume))
         except (engines.LaunchError, OSError) as e:
             self.done.emit(str(e))
 
@@ -109,8 +110,17 @@ class Backend(QObject):
 
     @Property("QVariantList", notify=changed)
     def games(self):
-        return [dict(g, systemName=BY_ID[g["system"]].name)
-                for g in self.library.games(self._system, self._search) if g["system"] in BY_ID]
+        ready, out = {}, []
+        for g in self.library.games(self._system, self._search):
+            system = BY_ID.get(g["system"])
+            if not system:
+                continue
+            if system.id not in ready:
+                ready[system.id] = engines.ready_engine(system)
+            count = engines.disc_count(system, ready[system.id], g["path"])
+            disc = min(engines.sessions().last_disc(g["path"]), count - 1) if count > 1 else 0
+            out.append(dict(g, systemName=system.name, discs=count, disc=disc))
+        return out
 
     @Property(str, notify=changed)
     def system(self):
@@ -222,19 +232,33 @@ class Backend(QObject):
                               "Vérifie ta connexion Internet et ouvre MX Updater pour mettre à jour "
                               "la liste des paquets, puis réessaie.\n\n" + output[-600:])
 
+    @Slot(int, result=bool)
+    def canResume(self, game_id: int) -> bool:
+        """Vrai si la dernière partie a été quittée avec Échap."""
+        game = self.library.get(game_id)
+        return bool(game and engines.sessions().saved_state(game["path"]))
+
     @Slot(int)
     def play(self, game_id: int):
+        """Démarre le jeu, sur le dernier disque utilisé s'il en a plusieurs."""
+        game = next((g for g in self.games if g["id"] == game_id), None)
+        self.playDisc(game_id, game["disc"] if game else 0, False)
+
+    @Slot(int, int, bool)
+    def playDisc(self, game_id: int, disc: int, resume: bool):
         if self._busy:
             return
         game = self.library.get(game_id)
         if not game:
             return
+        saved = engines.sessions().saved_state(game["path"])
+        swap = bool(saved and saved[1] != disc)
         self._set_busy(f"Préparation de {game['title']}…")
-        self._launch = LaunchThread(BY_ID[game["system"]], game["path"], self)
-        self._launch.done.connect(lambda command: self._start(game, command))
+        self._launch = LaunchThread(BY_ID[game["system"]], game["path"], disc, resume, self)
+        self._launch.done.connect(lambda command: self._start(game, command, resume, swap))
         self._launch.start()
 
-    def _start(self, game, command):
+    def _start(self, game, command, resume=False, swap=False):
         if isinstance(command, str):
             self._set_busy("")
             self.message.emit(game["title"], command)
@@ -251,6 +275,9 @@ class Backend(QObject):
         self._awake.poke()
         self._awake_timer.start()
         p.start(command[0], command[1:])
+        if resume:
+            helper = QProcess(p)            # s'arrête avec le jeu
+            helper.start(sys.executable, [str(HERE / "discs.py"), *(["--swap"] if swap else [])])
 
     def _read_log(self):
         text = bytes(self._game.readAll()).decode("utf-8", "replace")

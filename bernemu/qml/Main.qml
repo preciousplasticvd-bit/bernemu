@@ -74,6 +74,52 @@ ApplicationWindow {
         }
         onOpened: { copyBtn.text = "Copier"; okBtn.forceActiveFocus() }
     }
+    // Choix du disque, pour les jeux PS1 qui en ont plusieurs
+    Dialog {
+        id: discDialog
+        property var game: null
+        property bool resumable: false
+        function show(g) { game = g; resumable = backend.canResume(g.id); open() }
+        function start(disc, resume) { close(); backend.playDisc(game.id, disc, resume) }
+        anchors.centerIn: parent
+        width: Math.min(600, win.width - 60)
+        modal: true
+        padding: 22
+        background: Rectangle { color: win.panel; radius: 12; border.color: "#3a3d54" }
+        header: Text {
+            text: discDialog.game ? discDialog.game.title : ""
+            color: win.ink; font.pixelSize: 20; font.bold: true; textFormat: Text.PlainText
+            leftPadding: 22; rightPadding: 22; topPadding: 20; wrapMode: Text.Wrap
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Text {
+                Layout.fillWidth: true; wrapMode: Text.Wrap; color: win.soft; font.pixelSize: 15
+                text: discDialog.resumable
+                    ? "« Continuer » reprend ta partie là où tu l'as quittée, avec le disque choisi. Utilise-le quand le jeu demande un autre disque."
+                    : "Quand le jeu demande un autre disque, quitte-le avec Échap et reviens ici : tu pourras continuer ta partie avec le disque suivant."
+            }
+            Repeater {
+                model: discDialog.game ? discDialog.game.discs : 0
+                RowLayout {
+                    id: discRow
+                    required property int index
+                    readonly property bool last: discDialog.game !== null && index === discDialog.game.disc
+                    spacing: 10
+                    Text { text: "Disque " + (discRow.index + 1) + (discRow.last ? " (dernier utilisé)" : "")
+                           color: win.ink; font.pixelSize: 16; Layout.fillWidth: true }
+                    Btn { text: "Démarrer"; onClicked: discDialog.start(discRow.index, false) }
+                    Btn { text: "Continuer"; primary: true; visible: discDialog.resumable
+                          onClicked: discDialog.start(discRow.index, true) }
+                }
+            }
+        }
+        footer: Item {
+            implicitHeight: 62
+            Btn { text: "Annuler"; onClicked: discDialog.close()
+                  anchors.right: parent.right; anchors.rightMargin: 22 }
+        }
+    }
     Connections {
         target: backend
         function onMessage(title, text) { info.title = title; info.body = text; info.open() }
@@ -220,6 +266,10 @@ ApplicationWindow {
                                   onClicked: backend.toggleFavorite(card.modelData.id) }
                             Btn { text: "Retirer"; visible: card.modelData.missing
                                   onClicked: backend.removeGame(card.modelData.id) }
+                            Btn { text: "Disque " + (card.modelData.disc + 1) + "/" + card.modelData.discs
+                                  visible: card.modelData.discs > 1
+                                  enabled: !backend.busy && !card.modelData.missing
+                                  onClicked: discDialog.show(card.modelData) }
                             Btn { text: "Jouer"; primary: true
                                   enabled: !backend.busy && !card.modelData.missing
                                   onClicked: backend.play(card.modelData.id) }
@@ -260,6 +310,7 @@ ApplicationWindow {
                         + "## En jeu, sur PlayStation 1\n\n"
                         + "- **Échap** : quitter et revenir à BernEMU.\n"
                         + "- **F1** : sauvegarder la partie. **F3** : la recharger.\n"
+                        + "- Si le jeu demande un autre disque : **Échap**, puis le bouton **Disque 1/2** à côté du jeu, puis **Continuer** sur le bon disque.\n"
                         + "- Le premier lancement d'un disque .chd prend quelques secondes, le temps de le convertir.\n\n"
                         + "## En jeu, sur Dreamcast\n\n"
                         + "- **Échap** : quitter et revenir à BernEMU.\n"

@@ -6,7 +6,7 @@ import zipfile
 
 import pytest
 
-from bernemu import engines, fetch, gamepads
+from bernemu import discs, engines, fetch, gamepads
 from bernemu.library import Library
 from bernemu.scanner import clean_title, name_system, scan
 from bernemu.systems import BY_ID, SYSTEMS
@@ -200,6 +200,61 @@ def test_pcsxr(pc, monkeypatch):
     m3u.write_text("absent.chd")
     with pytest.raises(engines.LaunchError, match="introuvable"):
         engines.launch_command(psx, str(m3u))
+
+
+def disc(label, boot):
+    """Petite image PS1 : un volume, SYSTEM.CNF et rien d'autre."""
+    data = bytearray(2048 * 20)
+    data[2048 * 16:2048 * 16 + 6] = b"\1CD001"
+    data[2048 * 16 + 40:2048 * 16 + 72] = label.ljust(32).encode()
+    struct.pack_into("<I", data, 2048 * 16 + 158, 18)
+    name = b"SYSTEM.CNF;1"
+    entry = bytearray(33) + name + b"\0"
+    entry[0], entry[32] = len(entry), len(name)
+    struct.pack_into("<I", entry, 2, 19)
+    data[2048 * 18:2048 * 18 + len(entry)] = entry
+    cnf = f"BOOT = cdrom:\\{boot};1\r\nTCB = 4\r\n".encode()
+    data[2048 * 19:2048 * 19 + len(cnf)] = cnf
+    return bytes(data)
+
+
+def test_disc_change(pc, monkeypatch):
+    root, bins = pc
+    monkeypatch.setattr(engines, "HOME", root / "home")
+    bins.update(("pcsxr", "chdman"))
+    psx = BY_ID["psx"]
+    put(root, "psx/ff1.iso", disc("FF7 DISC", "SCUS_941.63"))
+    raw = b"".join(b"\0" + b"\xff" * 10 + b"\0\0\2\0\2" + bytes(8) + s + bytes(280) for s in
+                   (lambda d: [d[i:i + 2048] for i in range(0, len(d), 2048)])(disc("", "SCUS_941.64")))
+    put(root, "psx/ff2.bin", raw)
+    put(root, "psx/ff2.cue", b'FILE "ff2.bin" BINARY\n  TRACK 01 MODE2/2352\n')
+    game = str(put(root, "psx/ff.m3u", b"ff1.iso\nff2.cue\n"))
+    assert engines.disc_count(psx, engines.ready_engine(psx), game) == 2
+    assert discs.state_name(root / "psx/ff1.iso") == "FF7-SCUS94163.010"
+    assert discs.state_name(root / "psx/ff2.cue") == "SCUS94164-SCUS94164.010"
+
+    memory = engines.sessions()
+    assert "-load" not in engines.launch_command(psx, game)
+    assert memory.saved_state(game) is None             # pas encore quitté avec Échap
+    with pytest.raises(engines.LaunchError, match="reprise"):
+        engines.launch_command(psx, game, 1, True)
+    first = put(root, "home/.pcsxr/sstates/FF7-SCUS94163.010", b"partie")
+    assert memory.saved_state(game) == (first, 0)
+    cmd = engines.launch_command(psx, game, 1, True)
+    assert cmd == ["/usr/games/pcsxr", "-load", "11", "-nogui", "-cdfile", str(root / "psx/ff2.cue")]
+    second = first.with_name("SCUS94164-SCUS94164.010")
+    assert second.read_bytes() == b"partie" and memory.last_disc(game) == 1
+    # Arrêt sans Échap : on peut réessayer, et le disque doit encore être changé.
+    os.utime(second, (1, 1))
+    assert memory.saved_state(game) == (second, 0)
+    os.utime(second)
+    assert memory.saved_state(game) == (second, 1)
+    # Une partie recommencée à zéro oublie l'ancienne.
+    os.utime(second, (1, 1))
+    engines.launch_command(psx, game, 1)
+    assert memory.saved_state(game) is None
+    with pytest.raises(engines.LaunchError, match="disque 3"):
+        engines.launch_command(psx, game, 2)
 
 
 def test_psp_flatpak(pc, monkeypatch):

@@ -10,7 +10,7 @@ import sysconfig
 import zipfile
 from pathlib import Path
 
-from . import gamepads
+from . import discs, gamepads
 from .scanner import m3u_files
 from .systems import ROMSET_SYSTEMS, SYSTEMS, Engine, System
 
@@ -226,18 +226,32 @@ def unzipped(system: System, path: Path) -> Path:
         raise LaunchError(f"Impossible d'ouvrir ce .zip : {e}") from e
 
 
-def first_disc(path: Path) -> Path:
+def pick_disc(path: Path, number: int = 0) -> Path:
+    """Disque choisi dans un .m3u, compté à partir de 0. Un autre fichier est rendu tel quel."""
     if path.suffix.lower() == ".m3u":
-        discs = m3u_files(path)
-        if not discs or not discs[0].exists():
-            raise LaunchError(f"Le disque indiqué dans {path.name} est introuvable.")
-        path = discs[0]
+        files = m3u_files(path)
+        if not 0 <= number < len(files) or not files[number].exists():
+            raise LaunchError(f"Le disque {number + 1} indiqué dans {path.name} est introuvable.")
+        path = files[number]
     return path
 
 
+def disc_count(system: System, engine: Engine | None, path: str) -> int:
+    """Nombre de disques que BernEMU sait changer lui-même, sinon 1."""
+    if not engine or engine.target != "pcsxr" or not path.lower().endswith(".m3u"):
+        return 1
+    try:
+        return max(1, len(m3u_files(Path(path))))
+    except OSError:
+        return 1
+
+
+def sessions() -> discs.Sessions:
+    return discs.Sessions(DATA / "disques.json", HOME / ".pcsxr/sstates")
+
+
 def disc_image(path: Path) -> Path:
-    """Image lisible par pcsxr : premier disque d'un .m3u, et .chd converti en .cue."""
-    path = first_disc(path)
+    """Image lisible par pcsxr : un .chd est converti en .cue."""
     if path.suffix.lower() != ".chd":
         return path
 
@@ -341,7 +355,8 @@ def prepare_flycast() -> None:
             target.write_text(f"[digital]\n{binds}\n[emulator]\nmapping_name = {name}\nversion = 3\n")
 
 
-def launch_command(system: System, rom: str) -> list[str]:
+def launch_command(system: System, rom: str, disc: int = 0, resume: bool = False) -> list[str]:
+    """Commande qui lance le jeu. `disc` et `resume` servent aux jeux PS1 sur plusieurs disques."""
     path = Path(rom)
     if not path.exists():
         raise LaunchError("Le fichier du jeu est introuvable. Le disque est-il branché ?")
@@ -360,7 +375,7 @@ def launch_command(system: System, rom: str) -> list[str]:
                                      RPCS3 / "input_configs/global/Default.yml")
             prepare_rpcs3(program)
         elif engine.target == "flycast":
-            path = first_disc(unzipped(system, path))
+            path = pick_disc(unzipped(system, path))
             prepare_flycast()
         return [program, *(a.format(rom=path) for a in engine.args)]
     if engine.unzip:
@@ -374,7 +389,13 @@ def launch_command(system: System, rom: str) -> list[str]:
     elif engine.target == "pcsxr":
         prepare_pcsxr()
         gamepads.write_pcsxr_pad(gamepads.connected(), HOME / ".pcsxr/plugins/dfinput.cfg")
-        path = disc_image(path)
+        several = disc_count(system, engine, rom) > 1
+        path = disc_image(pick_disc(path, disc))
+        if several and not sessions().start(rom, disc, path, resume):
+            raise LaunchError("La partie n'a pas pu être reprise sur ce disque. "
+                              "Démarre le disque, puis recharge ta sauvegarde dans le jeu.")
+        if several and resume:
+            pads = discs.RESUME_ARGS
     values = {"rom": str(path), "dir": str(path.parent),
               "parent": str(path.parent.parent), "stem": path.stem}
     if engine.kind == "flatpak":
