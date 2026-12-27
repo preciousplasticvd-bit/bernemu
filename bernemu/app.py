@@ -12,6 +12,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 
 from . import __version__, engines, gamepads
+from .awake import INTERVAL_MS, Awake
 from .library import Library
 from .scanner import scan
 from .systems import BY_ID, SYSTEMS
@@ -73,6 +74,9 @@ class Backend(QObject):
         self._timer.timeout.connect(self._poll_pads)
         self._timer.start()
         self._poll_pads()
+        self._awake = Awake()
+        self._awake_timer = QTimer(self, interval=INTERVAL_MS)
+        self._awake_timer.timeout.connect(self._awake.poke)
 
     # --- données affichées -------------------------------------------------
     @Property("QVariantList", notify=changed)
@@ -244,6 +248,8 @@ class Backend(QObject):
                                 and self._game_over(-1, QProcess.CrashExit))
         self.library.played(game["id"])
         self._set_busy(f"{game['title']} est en cours…")
+        self._awake.poke()
+        self._awake_timer.start()
         p.start(command[0], command[1:])
 
     def _read_log(self):
@@ -253,6 +259,7 @@ class Backend(QObject):
     def _game_over(self, code, status):
         if not self._game:
             return
+        self._awake_timer.stop()
         self._game.deleteLater()
         self._game = None
         self._set_busy("")

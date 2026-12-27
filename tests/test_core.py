@@ -127,6 +127,17 @@ def test_launch(pc):
     assert "perso" in cfg.read_text()
 
 
+def test_turbografx(pc):
+    root, bins = pc
+    bins.add("mednafen")
+    rom = str(put(root, "pce/jeu.pce"))
+    command = engines.launch_command(BY_ID["pce"], rom)
+    options = dict(zip(command[-9:-1:2], command[-8:-1:2]))
+    assert options == {"-video.fs": "1", "-pce.stretch": "aspect",
+                       "-sound.driver": "sdl", "-sound.device": "default"}
+    assert command[-1] == rom
+
+
 def test_bios_and_program(pc):
     root, bins = pc
     rom = put(root, "j.cue")

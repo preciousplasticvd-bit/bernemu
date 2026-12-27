@@ -38,6 +38,8 @@ def test_lost_image():
     backend.message.connect(lambda title, text: (seen.append(title), loop.quit()))
     QTimer.singleShot(5000, loop.quit)
     backend._start({"id": 0, "title": "Jeu"}, ["sh", "-c", "echo VulkanPresenter: ErrorDeviceLost"])
+    assert backend._awake_timer.isActive()          # pas de veille pendant le jeu
     loop.exec()
+    assert not backend._awake_timer.isActive()
     assert seen == ["L'émulateur a perdu l'image"]
     assert app
