@@ -11,6 +11,20 @@ cp -r bernemu "$R/usr/share/bernemu/"
 find "$R" -name __pycache__ -prune -exec rm -rf {} +
 cp bernemu/data/bernemu.svg "$R/usr/share/icons/hicolor/scalable/apps/"
 cp README.md "$R/usr/share/doc/bernemu/"
+cat > "$R/usr/share/doc/bernemu/copyright" <<'S'
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: BernEMU
+
+Files: *
+Copyright: 2026 les auteurs de BernEMU
+License: GPL-3+
+ Le texte complet se trouve dans /usr/share/common-licenses/GPL-3.
+
+Files: usr/share/bernemu/bernemu/data/gamecontrollerdb.txt
+Copyright: les auteurs de SDL_GameControllerDB
+License: Zlib
+ Le texte complet se trouve dans gamecontrollerdb.LICENSE, à côté du fichier.
+S
 cat > "$R/usr/bin/bernemu" <<'S'
 #!/bin/sh
 export PYTHONPATH=/usr/share/bernemu PYTHONDONTWRITEBYTECODE=1

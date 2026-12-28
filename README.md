@@ -57,4 +57,10 @@ BernEMU apparaît ensuite dans le menu, section Jeux. Clique sur « Importer un 
 - `bernemu/app.py`, `bernemu/qml/` : interface
 - `demo/` : petit jeu NES original, écrit pour BernEMU
 
-Aucune ROM commerciale ni aucun BIOS n'est fourni. La licence du projet reste à choisir.
+## Licence
+
+BernEMU est un logiciel libre, distribué sous licence [GNU GPL version 3](LICENSE) ou toute version ultérieure, sans aucune garantie. La liste des manettes vient de [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) (licence zlib). Les émulateurs sont téléchargés depuis leurs sources officielles et gardent leurs propres licences.
+
+Aucune ROM commerciale ni aucun BIOS n'est fourni, et le projet n'aide pas à en trouver. N'utilise que des jeux que tu as le droit d'utiliser.
+
+BernEMU n'est ni affilié à Nintendo, Sony, Sega, Microsoft, SNK ou NEC, ni approuvé par eux. Les noms des consoles servent seulement à indiquer la compatibilité et appartiennent à leurs propriétaires.
